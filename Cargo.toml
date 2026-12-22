@@ -1,0 +1,47 @@
+[package]
+name = "max-reader"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Read and listen to local PDF and EPUB books on macOS"
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.release]
+strip = true
+
+[dependencies]
+qppocr = { version = "=0.5.0", default-features = false, features = ["std", "parallel"] }
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+dirs = "6"
+hound = "3.5"
+libsonic = "0.1.1"
+percent-encoding = "2"
+ptts = { version = "=0.10.0", features = ["hf"] }
+rodio = { version = "0.21.1", default-features = false, features = ["playback"] }
+roxmltree = "0.21"
+scraper = { version = "0.25", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+ureq = "3"
+unicode-segmentation = "1"
+rune = { git = "https://github.com/anomalyco/rune.git", rev = "21b8b993dd96148fcda3d74081eb30c9cf01a5e6", default-features = false, features = ["accessibility", "dbus", "embedded-fonts", "metal-backend", "native-file-dialog", "png", "svg", "tooling"] }
+zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[build-dependencies]
+cc = "1"
+
+# Use Rune's window, text, and GPU patches as a set.
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune.git", rev = "21b8b993dd96148fcda3d74081eb30c9cf01a5e6" }
+parley_engine = { git = "https://github.com/anomalyco/rune.git", rev = "21b8b993dd96148fcda3d74081eb30c9cf01a5e6" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune.git", rev = "21b8b993dd96148fcda3d74081eb30c9cf01a5e6" }
+naga = { git = "https://github.com/anomalyco/rune.git", rev = "21b8b993dd96148fcda3d74081eb30c9cf01a5e6" }
+
+[dev-dependencies]
+hegeltest = "=0.54.8"

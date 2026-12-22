@@ -1,0 +1,65 @@
+name: macOS
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  HEGEL_SEED: '20261222'
+  HEGEL_TEST_CASES: '1000'
+  HEGEL_STATISTICS: '1'
+
+jobs:
+  source:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain and formatting
+        run: |
+          test "$(uname -m)" = arm64
+          rustup show active-toolchain
+          cargo fmt --all --check
+          /usr/bin/clang -Wall -Wextra -Werror -fsyntax-only -fobjc-arc src/media/native.m src/pdf/native.m src/speech/aac.m
+          for script in scripts/*.sh; do bash -n "$script"; done
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Model-free tests and Hegel properties
+        run: cargo test --locked --lib --bin max-reader --test transport --test beta -- --nocapture
+      - name: Bounded TLA+ models
+        run: scripts/check-tla.sh
+      - name: RustSec lockfile audit
+        run: |
+          cargo install cargo-audit --version 0.22.2 --locked
+          cargo audit
+
+  local-models:
+    if: github.event_name != 'pull_request'
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and verify the ad hoc app
+        run: |
+          test "$(uname -m)" = arm64
+          cargo fetch --locked --target aarch64-apple-darwin
+          scripts/build-macos.sh
+          scripts/package-macos.sh
+          scripts/distribute-macos.sh --preflight
+      - name: Prepare open assets from scratch and verify offline
+        run: |
+          app='target/release/Max Reader.app/Contents/MacOS/max-reader'
+          "$app" prepare
+          "$app" --offline prepare
+      - name: Offline narration, PDF scans and audiobook export without speakers
+        run: |
+          cargo test --release --locked --test cli --test audiobook --test beta --bin max-reader -- --include-ignored
+          cargo test --release --locked --lib pdf::tests -- --include-ignored
+          cargo test --release --locked --lib speech::endurance::silent_playback -- --include-ignored

@@ -17,6 +17,6 @@
   "scripts": {
     "build": "node build.mjs",
     "check": "cd core && blood test && blood check && blood lint",
-    "test": "node tests/narration.mjs && node tests/tempo.mjs && node tests/replay.mjs && node tests/wave.mjs && node tests/documents.mjs && node tests/ocr.mjs && node tests/offline.mjs && node tests/tiny.mjs && node tests/ocr-retry.mjs && node tests/default-ocr.mjs && node tests/batch-reader.mjs && node tests/full-worker.mjs"
+    "test": "node tests/narration.mjs && node tests/tempo.mjs && node tests/replay.mjs && node tests/passages.mjs && node tests/wave.mjs && node tests/checkpoints.mjs && node tests/opus.mjs && node tests/documents.mjs && node tests/ocr.mjs && node tests/offline.mjs && node tests/tiny.mjs && node tests/ocr-retry.mjs && node tests/default-ocr.mjs && node tests/batch-reader.mjs && node tests/full-worker.mjs"
   }
 }

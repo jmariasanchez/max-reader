@@ -31,9 +31,18 @@ export async function renderBook(id, handle, engine, passages, signal, report, o
       close() {},
       abort() { blocks.length = 0 }
     }
-    const { samples } = await writeWave(sink, engine, batch, signal,
-      event => report?.({ ...event, samples: state.samples + event.samples }),
-      cue => cues.push({ ...cue, start: cue.start + state.samples }))
+    let last = 0
+    const progress = ({ position, section, samples }) => {
+      if (samples <= last) return
+      last = samples
+      report?.({ position, section, samples: state.samples + samples })
+    }
+    const { samples } = await writeWave(sink, engine, batch, signal, progress, (cue, total) => {
+      cues.push({ ...cue, start: cue.start + state.samples })
+      // Cached passages can finish faster than the writer's chunk timer.
+      progress({ ...cue, samples: total })
+    })
+    signal.throwIfAborted()
     state.samples += samples
     header(state.samples) // enforce RIFF limit before committing this batch
     state.count += batch.length

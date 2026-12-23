@@ -1,9 +1,10 @@
 import { loadCore } from './core.js'
-import { get, put, all, digest, clearVoices } from './store.js'
+import { get, put, all, digest, clearVoices, draft, timeline } from './store.js'
 import { Narrator } from './speech.js'
 import { Output, exportWave, narration } from './output.js'
 import { ReplayBuffer } from './replay.js'
-import { bookPassages, removeAudio, savedAudio, saveAudio } from './audiobook.js'
+import { PassageStore } from './passages.js'
+import { bookPassages, discardDraft, removeAudio, savedAudio, saveAudio } from './audiobook.js'
 import { setupOffline, setOffline } from './offline.js'
 import sample from './sample.js'
 
@@ -55,6 +56,7 @@ function choices(id, list, value) {
 }
 const core = await loadCore().catch(e => { message(`Reader failed to start: ${e.message}`, true); throw e })
 const narrator = new Narrator(core), output = new Output(), replay = new ReplayBuffer()
+const recent = new PassageStore()
 const { models, voices } = core.registry
 const assetSizes = new Map([...Object.values(voices), ...models.flatMap(model =>
   [model.config, model.tokenizer, ...Object.values(model.weights)])]
@@ -83,6 +85,7 @@ function preferences() {
   $('pixels').textContent = settings.size + ' px'
   $('multiple').textContent = $('speed').textContent = settings.rate + '×'
   output.speed(settings.rate)
+  if (mode === 'follow') $('audioFile').playbackRate = settings.rate
 }
 preferences()
 matchMedia('(prefers-color-scheme:dark)').addEventListener('change', preferences)
@@ -244,6 +247,14 @@ function show(request, remember = true) {
 }
 function seek(pos) {
   if (loading || savingScans) return
+  if (mode === 'follow') {
+    const i = cueIndex('position', pos)
+    if (i >= 0 && timing.cues[i].end >= pos) {
+      drawer.close()
+      $('audioFile').currentTime = timing.cues[i].start / 24000
+      return showCue(i, true)
+    }
+  }
   const resume = mode === 'read' && core.transition(state, event.seek) === buffering
   stop()
   drawer.close()
@@ -251,7 +262,13 @@ function seek(pos) {
   save()
   if (resume && here().text) return start('read')
 }
-function step(forward) { return seek(core.step(meta.position, entries.length, forward)) }
+function step(forward) {
+  if (mode === 'follow') {
+    const i = cueIndex('position', meta.position)
+    return seek(timing.cues[core.step(i, timing.cues.length, forward)].position)
+  }
+  return seek(core.step(meta.position, entries.length, forward))
+}
 on('prev', () => step(false))
 on('next', () => step(true))
 on('back', () => seek(starts[view - 1]))
@@ -321,6 +338,10 @@ function selection() {
   return { model: selected(), lang: $('language').value, quant: $('quant').value,
     voice: $('speaker').value, consent: $('consent').checked, local: [...$('weights').files], offline }
 }
+const textRevision = () => 'layout1:' + (meta.scanRevision || 'original')
+function voiceKey({ model, quant, lang, voice }) {
+  return JSON.stringify([meta.id, textRevision(), model.repo, model.revision, model.runtime.version, quant, lang, voice])
+}
 function chooseModel() {
   const model = selected()
   $('consent').checked = false
@@ -342,7 +363,8 @@ let refreshId = 0
 async function refreshCache() {
   const id = ++refreshId
   const config = selection()
-  $('voiceName').textContent = config.voice
+  if (pendingBook) audioControls()
+  $('voiceName').textContent = mode === 'follow' ? 'Audiobook' : config.voice
   const restricted = !$('gated').hidden
   const denied = restricted && !config.consent
   $('save').disabled = $('preview').disabled = denied
@@ -402,10 +424,25 @@ function settingsPanel(section) {
   panel('settings', 'Reader settings')
   return refreshCache()
 }
-on('voice', () => settingsPanel('voices'))
+on('voice', () => mode === 'follow' ? stop() : settingsPanel('voices'))
 on('locked', () => settingsPanel('storage'))
 on('options', () => settingsPanel('models'))
 on('scanNow', () => settingsPanel('scans'))
+async function recentUsage() {
+  try {
+    const { bytes, count } = await recent.stats()
+    $('passageStorage').textContent = `Recent speech · ${number(count)} passages · ${number(bytes)} bytes. Older audio is evicted automatically.`
+    $('clearPassages').disabled = !count && !replay.bytes
+  } catch (error) { $('passageStorage').textContent = `Speech cache unavailable: ${error.message}` }
+}
+on('storage', () => { if ($('storage').open) return recentUsage() }, 'toggle')
+on('clearPassages', async () => {
+  if (!confirm('Clear recent speech? Drafts, saved audiobooks and voices will stay.')) return
+  stop()
+  replay.clear()
+  await recent.clear()
+  await recentUsage()
+})
 on('clearVoices', async () => {
   if (!confirm('Remove all cached models and voices from this browser? Books and bookmarks will stay. You will need to download or import voices again.')) return
   stop()
@@ -448,6 +485,11 @@ function clearSpoken() {
 }
 function stop() {
   clearSpoken()
+  if (mode === 'follow') {
+    $('audioFile').pause()
+    $('voiceName').textContent = selection().voice
+    $('voice').title = 'Voice and model'
+  }
   job?.abort()
   job = mode = null
   $('cancelBatch').hidden = true
@@ -456,16 +498,76 @@ function stop() {
 }
 
 let audioCopy, audioReady = false, audioRevision = 0
+let pendingBook, timing, compression
+function resetCompression() {
+  compression?.abort()
+  compression = null
+  const link = $('downloadOpus')
+  if (link.href) URL.revokeObjectURL(link.href)
+  link.removeAttribute('href')
+  link.hidden = true
+  $('compressBook').textContent = 'Prepare Opus'
+}
+function chapterMarks() {
+  const labels = new Map(book.outline?.map(item => [item.index, item.label]))
+  const chapters = []
+  let previous = -1
+  for (const { section, start } of timing.cues) {
+    if (section === previous) continue
+    previous = section
+    if (book.render && labels.size && start && !labels.has(section)) continue
+    chapters.push({ time: start / 24000, title: labels.get(section) || book.sections[section].label })
+  }
+  return chapters
+}
+on('compressBook', async () => {
+  if (compression) {
+    resetCompression()
+    $('opusInfo').textContent = 'Compression canceled.'
+    return
+  }
+  if (!timing || !audioCopy) return
+  const controller = compression = new AbortController()
+  const { signal } = controller
+  const link = $('downloadOpus')
+  $('compressBook').textContent = 'Cancel compression'
+  try {
+    const { compress } = await import('./opus.js')
+    signal.throwIfAborted()
+    const file = await compress(audioCopy, chapterMarks(), signal, fraction => {
+      if (!signal.aborted) $('opusInfo').textContent = `Encoding Opus · ${Math.round(fraction * 100)}%`
+    })
+    signal.throwIfAborted()
+    link.download = $('downloadBook').download.replace(/\.wav$/, '.opus')
+    link.href = URL.createObjectURL(file)
+    link.hidden = false
+    $('compressBook').hidden = true
+    $('opusInfo').textContent = `${number(file.size)} bytes · Ogg Opus with chapter markers.`
+  } catch (error) {
+    if (!signal.aborted) $('opusInfo').textContent = `Opus unavailable: ${error.message}`
+  } finally {
+    if (controller === compression) {
+      compression = null
+      $('compressBook').textContent = 'Prepare Opus'
+    }
+  }
+})
 function audioControls() {
   const busy = mode === 'book'
+  const conflict = pendingBook && (pendingBook.revision !== textRevision() || pendingBook.key !== voiceKey(selection()))
+  $('draftInfo').hidden = $('discardDraft').hidden = busy || !pendingBook
+  if (pendingBook) $('draftInfo').textContent = `${pendingBook.label} · ${number(pendingBook.count)} passages saved (${(pendingBook.samples / 24000).toFixed(1)} s).` +
+    (conflict ? pendingBook.revision !== textRevision() ? ' Text changed. Discard to start over.' : ' Select the original voice and model to resume.' : '')
   $('cancelBook').hidden = !busy
   $('bookWav').hidden = busy
   $('skipEmpty').disabled = busy
-  $('bookWav').disabled = !audioReady || (!$('skipLabel').hidden && !$('skipEmpty').checked)
+  $('bookWav').textContent = pendingBook ? 'Resume audiobook' : audioCopy ? 'Replace audiobook' : 'Create audiobook'
+  $('bookWav').disabled = !audioReady || !!conflict || (!$('skipLabel').hidden && !$('skipEmpty').checked)
   $('savedAudio').hidden = busy || !audioCopy
 }
-function displayAudio(file) {
+function displayAudio(file, track) {
   const audio = $('audioFile'), link = $('downloadBook')
+  resetCompression()
   if (audio.src) {
     audio.pause()
     URL.revokeObjectURL(audio.src)
@@ -474,16 +576,21 @@ function displayAudio(file) {
     link.removeAttribute('href')
   }
   audioCopy = file
-  $('bookWav').textContent = file ? 'Replace audiobook' : 'Create audiobook'
+  timing = file && track?.modified === file.lastModified && track.size === file.size ? track : null
+  $('followBook').hidden = !timing || timing.revision !== textRevision()
+  $('compressBook').hidden = !timing || !window.AudioEncoder
   if (file) {
     link.download = `${book.title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 120)}.wav`
     audio.src = link.href = URL.createObjectURL(file)
-    $('audioInfo').textContent = `Saved ${new Date(file.lastModified).toLocaleString()} · ${number(file.size)} bytes. Changes to the text or voice require a new export.`
+    $('audioInfo').textContent = `Saved ${new Date(file.lastModified).toLocaleString()} · ${number(file.size)} bytes.` +
+      (timing ? ` ${timing.label}.` : '') + ($('followBook').hidden ? ' Export again to synchronize with this text.' : '')
+    $('opusInfo').textContent = !timing ? '' : window.AudioEncoder ? 'Opus includes chapter markers.' : 'Opus encoding unavailable in this browser.'
   }
   audioControls()
 }
 function resetBookAudio() {
   audioRevision++
+  pendingBook = null
   audioReady = false
   $('bookCoverage').textContent = ''
   $('skipEmpty').checked = false
@@ -492,6 +599,7 @@ function resetBookAudio() {
 }
 async function refreshAudio() {
   if (mode === 'book' || !book) return
+  if (mode === 'follow') stop()
   resetBookAudio()
   const revision = audioRevision
   const blank = starts.flatMap((start, i) => entries[start].text ? [] : [i + 1])
@@ -500,24 +608,86 @@ async function refreshAudio() {
   const coverage = $('bookCoverage')
   coverage.textContent = 'Checking local storage…'
   try {
-    const file = await savedAudio(meta.id)
+    const [file, track, checkpoint] = await Promise.all([savedAudio(meta.id), timeline(meta.id), draft(meta.id)])
     if (revision !== audioRevision) return
+    pendingBook = checkpoint
     audioReady = readable > 0
     $('skipLabel').hidden = !readable || !blank.length
-    coverage.textContent = `${readable} of ${starts.length} ${unit} have text.` + (blank.length ?
+    const count = starts.length === 1 ? (readable ? 'Text available.' : 'No readable text.') : `${readable} of ${starts.length} ${unit} have text.`
+    coverage.textContent = count + (blank.length ?
       ` No text: ${blank.slice(0, 10).join(', ')}${blank.length > 10 ? '…' : ''}.${book.render ? ' Run OCR to include scans.' : ''}` : '')
-    displayAudio(file)
+    displayAudio(file, track)
   } catch (error) {
     if (revision === audioRevision) coverage.textContent = `Local audiobook unavailable: ${error.message}`
   }
 }
 on('exports', () => {
   if ($('exports').open) return refreshAudio()
-  $('audioFile').pause()
+  if (compression) resetCompression()
+  if (mode !== 'follow') $('audioFile').pause()
 }, 'toggle')
-drawer.addEventListener('close', () => $('audioFile').pause())
+drawer.addEventListener('close', () => {
+  if (mode !== 'follow') $('audioFile').pause()
+  if (compression) resetCompression()
+})
 on('audioFile', () => { if (job) stop() }, 'play')
+// Both sample offsets and passage positions increase monotonically. Look up
+// the cue from the media clock rather than advancing a timer while paused.
+function cueIndex(field, value) {
+  let lo = 0, hi = timing.cues.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (timing.cues[mid][field] <= value) lo = mid + 1
+    else hi = mid
+  }
+  return lo - 1
+}
+function showCue(index, remember = false) {
+  const { position, end } = timing.cues[index]
+  show(position, remember)
+  for (let i = position + 1; i <= end; i++) $('line' + i).classList.add('spoken')
+  save()
+}
+on('followBook', async () => {
+  if (!timing || timing.revision !== textRevision()) return
+  stop()
+  const audio = $('audioFile')
+  let index = cueIndex('position', meta.position)
+  if (index < 0 || timing.cues[index].end < meta.position) index++
+  if (index === timing.cues.length) index = 0
+  mode = 'follow'
+  transition(event.play)
+  drawer.close()
+  $('voiceName').textContent = 'Audiobook'
+  $('voice').title = 'Exit audiobook (Escape)'
+  try {
+    audio.currentTime = timing.cues[index].start / 24000
+    audio.playbackRate = settings.rate
+    showCue(index)
+    await audio.play()
+    if (mode === 'follow') transition(event.audio)
+  } catch (error) {
+    if (mode !== 'follow') return
+    stop()
+    throw error
+  }
+})
+on('audioFile', () => {
+  if (mode !== 'follow') return
+  const index = cueIndex('start', Math.round($('audioFile').currentTime * 24000))
+  if (index >= 0 && timing.cues[index].position !== meta.position) showCue(index)
+}, 'timeupdate')
+on('audioFile', () => { if (mode === 'follow') stop() }, 'ended')
+on('audioFile', () => {
+  if (mode === 'follow') stop()
+  if (audioCopy) message('Saved audio could not be read. Reopen Export or create it again.', true)
+}, 'error')
 on('skipEmpty', audioControls, 'change')
+on('discardDraft', async () => {
+  if (!pendingBook || !confirm('Discard this unfinished export? The saved audiobook and original book will stay.')) return
+  await discardDraft(meta.id, audioCopy, pendingBook.token)
+  await refreshAudio()
+})
 on('removeBookAudio', async () => {
   if (!audioCopy || !confirm('Remove this saved audiobook from the browser? Your book and downloaded copies will stay.')) return
   const revision = audioRevision
@@ -527,7 +697,7 @@ on('removeBookAudio', async () => {
 function cancelBook() {
   if (mode !== 'book') return
   stop()
-  message('Audiobook export canceled.', false, 2500)
+  message('Export stopped. Completed batches are kept under Export.', false, 3500)
 }
 on('cancelBook', cancelBook)
 drawer.addEventListener('cancel', cancelBook)
@@ -537,6 +707,7 @@ async function start(kind) {
   if (savingScans || loading) return
   if (kind === 'book' && ($('bookWav').disabled || (audioCopy &&
     !confirm('Replace the saved audiobook for this book? Downloaded copies will not change.')))) return
+  if (kind === 'book' && compression) resetCompression()
   $('audioFile').pause()
   stop()
   const config = selection()
@@ -558,18 +729,23 @@ async function start(kind) {
     signal.throwIfAborted()
     const voice = await narrator.prepare(config, report, signal)
     signal.throwIfAborted()
-    const engine = replay.wrap(voice, JSON.stringify([config.model.repo, config.model.revision, config.quant, config.lang, config.voice]))
+    const key = voiceKey(config)
+    const engine = replay.wrap(recent.wrap(voice, key), key)
     const backend = () => { $('backend').textContent = `Speech on this device · ${engine.device === 'webgpu' ? 'WebGPU' : 'CPU (WASM)'}` }
     backend()
     if (kind === 'save') {
       message('Selected voice verified and saved.', false, 2500)
     } else if (kind === 'book') {
       const passages = bookPassages(entries, config.lang, $('skipEmpty').checked)
-      const file = await saveAudio(meta.id, audioCopy, engine, passages, signal, ({ section, samples }) => {
-        report(`${book.render ? 'Page' : 'Section'} ${section + 1} of ${starts.length} · ${(samples / 24000).toFixed(1)} s · ${(samples * 2 / 1e6).toFixed(1)} MB`)
-      })
+      const label = `${config.voice} · ${config.model.repo.split('/')[1]} · ${config.quant.toUpperCase()} · ${config.lang}`
+      const file = await saveAudio(meta.id, audioCopy, engine, passages, signal, ({ section, samples, assembled }) => {
+        report(assembled ? `Saving WAV · ${Math.round(assembled * 100)}%` :
+          `${book.render ? 'Page' : 'Section'} ${section + 1} of ${starts.length} · ${(samples / 24000).toFixed(1)} s · ${(samples * 2 / 1e6).toFixed(1)} MB`)
+      }, { key, revision: textRevision(), label })
+      const track = await timeline(meta.id)
       signal.throwIfAborted()
-      displayAudio(file)
+      pendingBook = null
+      displayAudio(file, track)
       message('Audiobook saved. Play or download it under Export.', false, 5000)
     } else if (isExport) {
       const passages = kind === 'section' ? narration(entries.slice(starts[view], starts[view + 1]), 0, config.lang)
@@ -612,14 +788,22 @@ async function start(kind) {
       clearSpoken()
       job = mode = null
       transition(event.end)
+      if (kind === 'book' && !signal.aborted && drawer.open) $('savedAudio').scrollIntoView({ block: 'nearest' })
       await refreshCache()
     }
+    if (kind === 'book' && signal.aborted && !mode && $('exports').open && !loading) await refreshAudio()
   }
 }
 async function toggle() {
   if (state === stopped) return start('read')
   if (state === buffering || state === exporting) return stop()
   const pause = state === playing
+  if (mode === 'follow') {
+    if (pause) $('audioFile').pause()
+    else await $('audioFile').play()
+    if (mode === 'follow') transition(pause ? event.pause : event.resume)
+    return
+  }
   transition(pause ? event.pause : event.resume)
   await output.pause(pause)
 }
@@ -777,7 +961,7 @@ async function saveScans(scans) {
     const s = entries[id].section
     return Math.min(built.offsets[s] + id - starts[s], (built.offsets[s + 1] ?? built.rows.length) - 1)
   }
-  const record = { ...meta, scans, updated: Date.now(), position: remap(meta.position),
+  const record = { ...meta, scans, scanRevision: crypto.randomUUID(), updated: Date.now(), position: remap(meta.position),
     bookmarks: [...new Set(meta.bookmarks.map(remap))], history: [...new Set(meta.history.map(remap))] }
   await put('books', record.id, record)
   replay.clear()

@@ -64,7 +64,7 @@ export async function writeWave(writable, engine, passages, signal, report, boun
       }
       signal.throwIfAborted()
       if (samples === start) throw Error('No speech produced for this passage.')
-      boundary?.({ position, end, section, start })
+      boundary?.({ position, end, section, start }, samples)
     }
     signal.throwIfAborted()
     if (!samples) throw Error('No audio to export.')

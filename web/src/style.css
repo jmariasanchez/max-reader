@@ -90,7 +90,9 @@ input[type=checkbox]{width:17px;height:17px;flex:none;margin:0}
 .action{background:var(--wash);padding-inline:15px;margin:5px 6px 5px 0}
 #audiobook{border-top:1px solid var(--rule);margin-top:16px;padding-top:18px}
 #audioFile{display:block;width:100%;margin:8px 0}
-#downloadBook{display:inline-block;color:var(--accent);font-weight:550;margin:10px 12px 10px 0}
+#savedAudio a{display:inline-block;color:var(--accent);font-weight:550;margin:10px 12px 10px 0}
+#opusInfo{display:block}
+#draftInfo{color:var(--accent)}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 #license{color:var(--accent);font-weight:600}
 #files,#repo{font-size:12px;overflow-wrap:anywhere;color:var(--muted);margin-block:12px}

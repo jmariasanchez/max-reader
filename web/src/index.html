@@ -87,6 +87,8 @@
           <p>Blocks new network requests. Only previously saved assets and local files will work.</p>
           <p id="voiceStorage"></p>
           <button class="action" id="clearVoices" disabled>Clear saved voices</button>
+          <p id="passageStorage"></p>
+          <button class="action" id="clearPassages" disabled>Clear recent speech</button>
         </details>
         <details id="scans"><summary>OCR on scans</summary>
           <p>Indra Tiny reads printed Latin-script text on this device. The first scan loads <!-- tiny-size -->. Your PDF stays unchanged.</p>
@@ -117,21 +119,28 @@
           <button class="action" id="wav">Export passage</button><button class="action" id="chapterWav">Export section</button>
           <div id="audiobook">
             <strong>Entire book</strong>
-            <p>Save one WAV in this browser to play offline or download. About 173 MB per hour, up to 24 hours 51 minutes. Keep this tab open until it finishes.</p>
+            <p>Progress is saved every 8 passages. Allow 346 MB per hour while creating the WAV, then 173 MB per hour, plus cache space. Limit: 24 h 51 min.</p>
             <p id="bookCoverage"></p>
+            <p id="draftInfo" hidden></p>
             <label class="check" id="skipLabel" hidden><input type="checkbox" id="skipEmpty" autocomplete="off">Skip the pages or sections without text.</label>
             <button class="action" id="bookWav" disabled>Create audiobook</button>
-            <button class="action" id="cancelBook" hidden>Cancel export</button>
+            <button id="discardDraft" hidden>Discard draft</button>
+            <button class="action" id="cancelBook" hidden>Stop export</button>
             <div id="savedAudio" hidden>
               <p id="audioInfo"></p>
+              <button class="action" id="followBook" hidden>Read along from here</button>
               <audio id="audioFile" controls preload="metadata" aria-label="Saved audiobook"></audio>
-              <a id="downloadBook" download>Download WAV</a><button id="removeBookAudio">Remove audio</button>
+              <a id="downloadBook" download>Download WAV</a>
+              <button id="compressBook" hidden>Prepare Opus</button>
+              <a id="downloadOpus" download hidden>Download Opus</a>
+              <small id="opusInfo"></small>
+              <button id="removeBookAudio">Remove audio</button>
             </div>
           </div>
         </details>
         <details id="privacy"><summary>Privacy &amp; local data</summary>
           <p>Your books, scans, searches and audio are processed here, not uploaded. Books, reading history, bookmarks, voice files and saved audiobooks stay in this browser profile. Anyone using this profile can open them.</p>
-          <p>Recent speech uses a temporary 16 MiB replay buffer. Remove a saved audiobook under Export. Download a copy before clearing browser data.</p>
+          <p>Recent speech uses 16 MiB in memory and up to 256 MiB of browser storage. Clear it under Offline cache. Remove a saved audiobook or discard its draft under Export. Download a copy before clearing browser data.</p>
           <p>Vercel serves the reader and optional OCR files. Hugging Face serves public voices and models when requested. Those services receive network information such as your IP address and the requested file, not the text you read. Gated checkpoints are local imports only.</p>
           <p>Use Offline cache to remove saved voices. To remove your entire local library and settings, clear this site’s data in your browser. Keep your original files separately.</p>
         </details>

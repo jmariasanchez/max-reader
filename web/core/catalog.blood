@@ -102,7 +102,7 @@ namespace reader
         "version": "0.10.0",
         "quant": "q8",
         "threads": 1,
-        "device": "cpu",
+        "device": "auto",
         "rate": 24000
       },
       "languages": [

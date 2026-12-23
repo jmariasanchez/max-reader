@@ -1,7 +1,9 @@
 import { loadCore } from './core.js'
 import { get, put, all, digest, clearVoices } from './store.js'
 import { Narrator } from './speech.js'
-import { Output, exportWave } from './output.js'
+import { Output, exportWave, narration } from './output.js'
+import { ReplayBuffer } from './replay.js'
+import { bookPassages, removeAudio, savedAudio, saveAudio } from './audiobook.js'
 import { setupOffline, setOffline } from './offline.js'
 import sample from './sample.js'
 
@@ -52,7 +54,7 @@ function choices(id, list, value) {
   if (!$(id).value) $(id).selectedIndex = 0
 }
 const core = await loadCore().catch(e => { message(`Reader failed to start: ${e.message}`, true); throw e })
-const narrator = new Narrator(core), output = new Output()
+const narrator = new Narrator(core), output = new Output(), replay = new ReplayBuffer()
 const { models, voices } = core.registry
 const assetSizes = new Map([...Object.values(voices), ...models.flatMap(model =>
   [model.config, model.tokenizer, ...Object.values(model.weights)])]
@@ -61,6 +63,7 @@ const settings = { size: 21, font: 'serif', theme: 'light', rate: 1,
   ...(await get('settings', 'prefs').catch(e => { message(e.message, true) })) }
 let book, meta, entries, starts, index, view, pageImage
 let state = 0, job, mode, offline = false, cachedShell = false, loading = false
+let scanning = false, savingScans = false
 const stopped = 0, buffering = 1, playing = 2, paused = 3, exporting = 4
 const event = { play: 0, audio: 1, pause: 2, stop: 3, seek: 4, end: 5, export: 6, resume: 7 }
 const here = () => entries[meta.position]
@@ -110,10 +113,15 @@ function layout(doc, scans) {
   return { rows, offsets, search: core.index(rows.map(row => row.text)) }
 }
 async function openBook(file, id) {
-  if (loading) return
+  if (loading || savingScans) return
   stop()
   loading = true
   drawer.close()
+  // Do not navigate or start a new export against the previous book during import.
+  const controls = document.querySelectorAll('header, main, #player')
+  for (const el of controls) el.inert = true
+  const oldNumber = $('sectionNumber').textContent
+  $('sectionNumber').textContent = ''
   let doc
   try {
     if (file) {
@@ -134,6 +142,8 @@ async function openBook(file, id) {
     if (book?.close) await book.close()
     book = doc
     meta = record
+    replay.clear()
+    resetBookAudio()
     entries = built.rows
     starts = built.offsets
     index = built.search
@@ -143,14 +153,19 @@ async function openBook(file, id) {
     $('ferry').hidden = book !== sample
     $('ferry').style.display = book === sample ? '' : 'none'
     $('query').value = ''
-    $('original').disabled = $('recognize').disabled = !book.render
+    $('original').disabled = !book.render
+    $('batchScan').hidden = !book.render || starts.length < 2
     show(meta.position, false)
     save()
     await put('settings', 'last', id)
   } catch (error) {
     if (doc && doc !== book) await doc.close?.()
     throw error
-  } finally { loading = false }
+  } finally {
+    if (!$('sectionNumber').textContent) $('sectionNumber').textContent = oldNumber
+    for (const el of controls) el.inert = false
+    loading = false
+  }
 }
 async function renderPage() {
   if (!book.render) return
@@ -185,11 +200,21 @@ function renderSection() {
     p.append(span)
   }
   $('scan').hidden = !!here().text || !book.render
+  if (!$('batchScan').hidden) {
+    const first = Math.min(view + 1, starts.length - 1)
+    $('batchFrom').max = starts.length - 1
+    $('batchTo').max = starts.length
+    $('batchTotal').textContent = `of ${starts.length}`
+    $('batchFrom').value = first
+    $('batchTo').value = first + 1
+  }
+  resetConsent()
   $('original').textContent = 'Show PDF page'
   if (!$('scan').hidden) run(renderPage)
   window.scrollTo(0, 0)
 }
 function show(request, remember = true) {
+  clearSpoken()
   const pos = core.position(request, entries.length)
   if (remember && meta.position !== pos) meta.history = core.record(meta.history, meta.position, true)
   meta.position = pos
@@ -218,6 +243,7 @@ function show(request, remember = true) {
   if (media) media.metadata = new MediaMetadata({ title: book.title, artist: section().label })
 }
 function seek(pos) {
+  if (loading || savingScans) return
   const resume = mode === 'read' && core.transition(state, event.seek) === buffering
   stop()
   drawer.close()
@@ -235,6 +261,7 @@ on('pages', e => {
   if (e.target.dataset.index && getSelection().isCollapsed) return seek(Number(e.target.dataset.index))
 })
 on('bookmark', () => {
+  if (savingScans) return
   meta.bookmarks = core.record(meta.bookmarks, meta.position)
   show(meta.position, false)
   save()
@@ -346,7 +373,9 @@ if (settings.voice) {
 }
 for (const id of ['model','speaker','language','quant','consent','weights']) on(id, async () => {
   stop()
-  narrator.dispose()
+  replay.clear()
+  if (id !== 'speaker') narrator.dispose()
+  $('backend').textContent = ''
   if (id === 'model') {
     chooseModel()
     $('voices').open = false
@@ -368,6 +397,7 @@ for (const id of ['model','speaker','language','quant','consent','weights']) on(
   await refreshCache()
 }, 'change')
 function settingsPanel(section) {
+  resetConsent()
   for (const details of $('settingsPanel').querySelectorAll('details')) details.open = details.id === section
   panel('settings', 'Reader settings')
   return refreshCache()
@@ -380,6 +410,8 @@ on('clearVoices', async () => {
   if (!confirm('Remove all cached models and voices from this browser? Books and bookmarks will stay. You will need to download or import voices again.')) return
   stop()
   narrator.dispose()
+  replay.clear()
+  $('backend').textContent = ''
   $('weights').value = ''
   await clearVoices()
   await refreshCache()
@@ -404,30 +436,118 @@ on('lock', async () => {
 
 function transition(action) {
   state = core.transition(state, action)
+  if (entries) $('play').disabled = state === stopped && !here().text
+  audioControls()
   const [glyph, label] = [['play','Play (Space)'],['square','Stop loading'],['pause','Pause (Space)'],
     ['play','Resume (Space)'],['square','Cancel export']][state]
   icon($('play'), glyph, label)
   if (media) media.playbackState = state === playing ? 'playing' : state === paused ? 'paused' : 'none'
 }
+function clearSpoken() {
+  for (const line of $('pages').querySelectorAll('.spoken')) line.classList.remove('spoken')
+}
 function stop() {
+  clearSpoken()
   job?.abort()
   job = mode = null
+  $('cancelBatch').hidden = true
   transition(event.stop)
   message()
 }
+
+let audioCopy, audioReady = false, audioRevision = 0
+function audioControls() {
+  const busy = mode === 'book'
+  $('cancelBook').hidden = !busy
+  $('bookWav').hidden = busy
+  $('skipEmpty').disabled = busy
+  $('bookWav').disabled = !audioReady || (!$('skipLabel').hidden && !$('skipEmpty').checked)
+  $('savedAudio').hidden = busy || !audioCopy
+}
+function displayAudio(file) {
+  const audio = $('audioFile'), link = $('downloadBook')
+  if (audio.src) {
+    audio.pause()
+    URL.revokeObjectURL(audio.src)
+    audio.removeAttribute('src')
+    audio.load()
+    link.removeAttribute('href')
+  }
+  audioCopy = file
+  $('bookWav').textContent = file ? 'Replace audiobook' : 'Create audiobook'
+  if (file) {
+    link.download = `${book.title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 120)}.wav`
+    audio.src = link.href = URL.createObjectURL(file)
+    $('audioInfo').textContent = `Saved ${new Date(file.lastModified).toLocaleString()} · ${number(file.size)} bytes. Changes to the text or voice require a new export.`
+  }
+  audioControls()
+}
+function resetBookAudio() {
+  audioRevision++
+  audioReady = false
+  $('bookCoverage').textContent = ''
+  $('skipEmpty').checked = false
+  $('skipLabel').hidden = true
+  displayAudio(null)
+}
+async function refreshAudio() {
+  if (mode === 'book' || !book) return
+  resetBookAudio()
+  const revision = audioRevision
+  const blank = starts.flatMap((start, i) => entries[start].text ? [] : [i + 1])
+  const unit = book.render ? 'pages' : 'sections'
+  const readable = starts.length - blank.length
+  const coverage = $('bookCoverage')
+  coverage.textContent = 'Checking local storage…'
+  try {
+    const file = await savedAudio(meta.id)
+    if (revision !== audioRevision) return
+    audioReady = readable > 0
+    $('skipLabel').hidden = !readable || !blank.length
+    coverage.textContent = `${readable} of ${starts.length} ${unit} have text.` + (blank.length ?
+      ` No text: ${blank.slice(0, 10).join(', ')}${blank.length > 10 ? '…' : ''}.${book.render ? ' Run OCR to include scans.' : ''}` : '')
+    displayAudio(file)
+  } catch (error) {
+    if (revision === audioRevision) coverage.textContent = `Local audiobook unavailable: ${error.message}`
+  }
+}
+on('exports', () => {
+  if ($('exports').open) return refreshAudio()
+  $('audioFile').pause()
+}, 'toggle')
+drawer.addEventListener('close', () => $('audioFile').pause())
+on('audioFile', () => { if (job) stop() }, 'play')
+on('skipEmpty', audioControls, 'change')
+on('removeBookAudio', async () => {
+  if (!audioCopy || !confirm('Remove this saved audiobook from the browser? Your book and downloaded copies will stay.')) return
+  const revision = audioRevision
+  await removeAudio(meta.id, audioCopy)
+  if (revision === audioRevision) displayAudio(null)
+})
+function cancelBook() {
+  if (mode !== 'book') return
+  stop()
+  message('Audiobook export canceled.', false, 2500)
+}
+on('cancelBook', cancelBook)
+drawer.addEventListener('cancel', cancelBook)
 const examples = { en: 'The ferry was already turning back toward the islands.', fr: 'Le bateau retournait déjà vers les îles.',
   de: 'Die Fähre fuhr schon zurück zu den Inseln.', es: 'El barco ya volvía hacia las islas.', pt: 'O barco já voltava para as ilhas.' }
 async function start(kind) {
+  if (savingScans || loading) return
+  if (kind === 'book' && ($('bookWav').disabled || (audioCopy &&
+    !confirm('Replace the saved audiobook for this book? Downloaded copies will not change.')))) return
+  $('audioFile').pause()
   stop()
   const config = selection()
   if (!$('gated').hidden && !config.consent) {
     await settingsPanel('models')
     throw Error('This gated checkpoint requires access, local files and noncommercial consent.')
   }
-  const isExport = kind === 'passage' || kind === 'section'
+  const isExport = kind === 'passage' || kind === 'section' || kind === 'book'
   const play = kind === 'read' || kind === 'preview'
   if (kind === 'read' && !here().text) return settingsPanel('scans')
-  if (kind !== 'save') drawer.close()
+  if (kind !== 'save' && kind !== 'book') drawer.close()
   const controller = job = new AbortController()
   const { signal } = controller
   const report = text => { if (!signal.aborted) message(text) }
@@ -436,34 +556,60 @@ async function start(kind) {
   try {
     if (play) await output.unlock()
     signal.throwIfAborted()
-    const engine = await narrator.prepare(config, report, signal)
+    const voice = await narrator.prepare(config, report, signal)
     signal.throwIfAborted()
+    const engine = replay.wrap(voice, JSON.stringify([config.model.repo, config.model.revision, config.quant, config.lang, config.voice]))
+    const backend = () => { $('backend').textContent = `Speech on this device · ${engine.device === 'webgpu' ? 'WebGPU' : 'CPU (WASM)'}` }
+    backend()
     if (kind === 'save') {
       message('Selected voice verified and saved.', false, 2500)
+    } else if (kind === 'book') {
+      const passages = bookPassages(entries, config.lang, $('skipEmpty').checked)
+      const file = await saveAudio(meta.id, audioCopy, engine, passages, signal, ({ section, samples }) => {
+        report(`${book.render ? 'Page' : 'Section'} ${section + 1} of ${starts.length} · ${(samples / 24000).toFixed(1)} s · ${(samples * 2 / 1e6).toFixed(1)} MB`)
+      })
+      signal.throwIfAborted()
+      displayAudio(file)
+      message('Audiobook saved. Play or download it under Export.', false, 5000)
     } else if (isExport) {
-      const text = kind === 'section' ? meta.scans[view] || section().text : here().text
-      await exportWave(engine, text, signal, `${book.title} - ${section().label}`, report)
+      const passages = kind === 'section' ? narration(entries.slice(starts[view], starts[view + 1]), 0, config.lang)
+        : [narration(entries, meta.position, config.lang).next().value]
+      await exportWave(engine, passages, signal, `${book.title} - ${section().label}`, report)
       if (!signal.aborted) message('WAV ready.', false, 2000)
     } else {
-      while (!signal.aborted) {
-        const text = kind === 'preview' ? examples[config.lang] : here().text.trim()
-        await output.play(engine, text, signal, () => {
-          if (!signal.aborted) { transition(event.audio); message() }
-        })
-        if (signal.aborted || kind === 'preview' || meta.position + 1 === entries.length) break
-        show(core.step(meta.position, entries.length, true))
+      const preview = kind === 'preview'
+      const passages = preview ? [{ text: examples[config.lang] }] : narration(entries, meta.position, config.lang)
+      let end = meta.position
+      await output.play(engine, passages, signal, (position, last) => {
+        if (signal.aborted) return
+        backend()
+        if (position === undefined) {
+          transition(event.audio)
+          message()
+        } else {
+          show(position)
+          save()
+        }
+        if (!preview) {
+          end = last
+          for (let i = meta.position + 1; i <= end; i++) $('line' + i).classList.add('spoken')
+        }
+      })
+      if (!signal.aborted && !preview && entries[end + 1]?.text === '') {
+        show(end + 1)
         save()
-        if (!here().text) { message('Scan this page to continue.', false, 3500); break }
-        transition(event.seek)
+        message('Scan this page to continue.', false, 3500)
       }
     }
   } catch (error) {
     if (!signal.aborted) {
       controller.abort()
-      message(error.message, true)
+      message(kind === 'book' && error.name === 'QuotaExceededError' ?
+        'Not enough browser storage. Free space or export a shorter section.' : error.message, true)
     }
   } finally {
     if (controller === job) {
+      clearSpoken()
       job = mode = null
       transition(event.end)
       await refreshCache()
@@ -478,44 +624,173 @@ async function toggle() {
   await output.pause(pause)
 }
 on('play', toggle)
-for (const [id, kind] of [['preview','preview'],['save','save'],['wav','passage'],['chapterWav','section']]) on(id, () => start(kind))
+for (const [id, kind] of [['preview','preview'],['save','save'],['wav','passage'],['chapterWav','section'],['bookWav','book']]) on(id, () => start(kind))
 on('original', async () => {
   drawer.close()
   if (!pageImage) await renderPage()
   $('facsimile').scrollIntoView({ block: 'center' })
 })
-on('recognize', async () => {
+let fullFiles, fullRevision = 0
+on('fallbackToggle', () => {
+  $('fallback').hidden = !$('fallback').hidden
+  $('fallbackToggle').setAttribute('aria-expanded', String(!$('fallback').hidden))
+})
+async function selectFallback(reset) {
+  const revision = ++fullRevision
+  const enabled = $('fullConsent').checked
+  $('fullFiles').disabled = !enabled
+  if (reset) $('fullFiles').value = ''
+  const release = !!fullFiles
+  fullFiles = undefined
+  if (release) (await import('./tiny.js')).releaseTiny()
+  if (revision !== fullRevision) return
+  const files = [...$('fullFiles').files]
+  const status = $('fullStatus')
+  status.classList.remove('error')
+  status.textContent = enabled ? 'Choose the four files to enable fallback.' : ''
+  if (!enabled || !files.length) return
+  status.textContent = 'Verifying Indra OCR…'
+  try {
+    const { verifyIndra } = await import('./indra.js')
+    const verified = await verifyIndra(files)
+    if (revision !== fullRevision) return
+    fullFiles = verified
+    status.textContent = 'Indra OCR fallback enabled · Files verified for this tab.'
+  } catch (error) {
+    if (revision !== fullRevision) return
+    status.classList.add('error')
+    status.textContent = error.message
+  }
+}
+on('fullConsent', () => selectFallback(true), 'change')
+on('fullFiles', () => selectFallback(false), 'change')
+function resetConsent() {
+  $('fullConsent').disabled = scanning
+  $('fullFiles').disabled = scanning || !$('fullConsent').checked
+  $('batchConsent').checked = false
+  $('batchConsent').disabled = scanning
+  $('recognizeBatch').disabled = true
+  $('scanPage').disabled = $('recognize').disabled = scanning || !book?.render
+}
+for (const id of ['batchFrom', 'batchTo']) on(id, resetConsent, 'input')
+on('batchConsent', () => { $('recognizeBatch').disabled = !$('batchConsent').checked }, 'change')
+on('cancelBatch', () => {
+  if ($('cancelBatch').hidden) return
+  stop()
+  message('Scan canceled. No changes saved.', false, 2500)
+})
+on('scanPage', () => scan('page'))
+on('recognize', () => scan('tesseract'))
+on('recognizeBatch', () => scan('range'))
+
+async function scan(kind) {
+  if (loading || scanning || !book.render) return
+  if (kind !== 'tesseract' && $('fullConsent').checked && !fullFiles) {
+    throw Error('Verify the four Indra OCR files or turn off fallback first.')
+  }
+  const doc = book, batch = kind === 'range'
+  const from = batch ? $('batchFrom').valueAsNumber : view + 1
+  const to = batch ? $('batchTo').valueAsNumber : from
+  if (batch) {
+    if (!$('batchConsent').checked) return
+    if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to > starts.length || from >= to) {
+      throw Error(`Choose at least two pages in order, from 1 to ${starts.length}.`)
+    }
+  }
   stop()
   drawer.close()
-  if (!book.render) throw Error('Open a PDF to scan a page.')
-  if (!pageImage) await renderPage()
-  const capture = pageImage
-  if (!capture) return
-  await capture.ready
-  const { recognize } = await import('./ocr.js')
-  if (pageImage !== capture) return
-  const text = await recognize(capture.canvas, msg => { if (pageImage === capture) message(msg) }, offline)
-  if (pageImage !== capture) return
-  if (!text.trim()) throw Error('No readable English text detected.')
-  stop()
-  const scans = { ...meta.scans, [view]: text }
+  scanning = true
+  resetConsent()
+  const controller = job = new AbortController()
+  const { signal } = controller
+  const report = text => { if (!signal.aborted && job === controller) message(text) }
+  const changes = {}
+  let fallbackPages = 0, recovered = 0
+  const fallback = count => { fallbackPages++; recovered += count }
+  const note = () => fallbackPages ? ` Indra OCR fallback · ${fallbackPages} ${fallbackPages === 1 ? 'page' : 'pages'} · ${recovered} ${recovered === 1 ? 'line' : 'lines'} recovered.` : ''
+  let page
+  try {
+    $('cancelBatch').hidden = kind === 'tesseract'
+    if (!batch) {
+      if (!pageImage) await renderPage()
+      signal.throwIfAborted()
+      await pageImage.ready
+      signal.throwIfAborted()
+    }
+    if (kind !== 'tesseract') {
+      const { recognizeTiny, releaseTiny } = await import('./tiny.js')
+      signal.throwIfAborted()
+      const canvas = batch ? document.createElement('canvas') : pageImage.canvas
+      let complete = false
+      try {
+        for (let n = from; n <= to; n++) {
+          signal.throwIfAborted()
+          page = n
+          const progress = batch ? text => report(`Page ${n} (${n - from + 1} of ${to - from + 1}) · ${text}`) : report
+          if (batch) {
+            progress('Rendering…')
+            await doc.render(n - 1, canvas)
+            signal.throwIfAborted()
+          }
+          const text = await recognizeTiny(canvas, progress, offline, signal, fullFiles, fallback)
+          if (text.trim()) changes[n - 1] = text
+        }
+        complete = !signal.aborted
+      } finally {
+        if (batch) canvas.width = canvas.height = 0
+        releaseTiny({ keepWarm: complete })
+      }
+    } else {
+      const { recognize } = await import('./ocr.js')
+      signal.throwIfAborted()
+      const text = await recognize(pageImage.canvas, report, offline)
+      if (!text.trim()) throw Error('No readable English text detected.')
+      changes[view] = text
+    }
+    if (signal.aborted || doc !== book) return
+    const count = Object.keys(changes).length
+    if (!count) return message((batch ? 'No text detected. All pages unchanged.' : 'No text detected. Page unchanged.') + note(), false, 4500)
+    // Commit once, only after the entire range succeeded. Hold passage edits until the write settles.
+    $('cancelBatch').hidden = true
+    job = null
+    savingScans = true
+    message('Saving OCR text…')
+    await saveScans({ ...meta.scans, ...changes })
+    const total = to - from + 1
+    const summary = `OCR saved for ${count} of ${total} pages.` + (count < total ? ' Blank results left unchanged.' : '')
+    message((batch ? summary : 'OCR text saved on this device.') + note(), false, 4500)
+  } catch (error) {
+    if (signal.aborted || doc !== book) return
+    const detail = error?.message || 'Could not scan this PDF.'
+    message(page && !savingScans ? `Page ${page}: ${detail} No changes saved.` : detail, true)
+  } finally {
+    if (job === controller) job = null
+    $('cancelBatch').hidden = true
+    scanning = savingScans = false
+    resetConsent()
+  }
+}
+
+async function saveScans(scans) {
   const built = layout(book, scans)
-  const target = starts[view]
   const remap = id => {
     const s = entries[id].section
     return Math.min(built.offsets[s] + id - starts[s], (built.offsets[s + 1] ?? built.rows.length) - 1)
   }
-  meta.scans = scans
-  meta.bookmarks = [...new Set(meta.bookmarks.map(remap))]
-  meta.history = [...new Set(meta.history.map(remap))]
+  const record = { ...meta, scans, updated: Date.now(), position: remap(meta.position),
+    bookmarks: [...new Set(meta.bookmarks.map(remap))], history: [...new Set(meta.history.map(remap))] }
+  await put('books', record.id, record)
+  replay.clear()
+  resetBookAudio()
+  meta = record
   entries = built.rows
   starts = built.offsets
   index = built.search
   view = -1
-  show(target, false)
-  save()
-  message('OCR text saved on this device.', false, 2200)
-})
+  show(meta.position, false)
+  if (drawer.open && !$('searchPanel').hidden) search()
+  if (drawer.open && !$('contentsPanel').hidden) contents($('contentsPanel').querySelector('[aria-pressed=true]').id)
+}
 if (media) {
   for (const [action, fn] of Object.entries({ play: () => state === paused || state === stopped ? toggle() : undefined,
     pause: () => state === playing ? toggle() : stop(), stop, previoustrack: () => step(false), nexttrack: () => step(true) })) {
@@ -523,7 +798,7 @@ if (media) {
   }
 }
 window.addEventListener('keydown', e => {
-  if (drawer.open || !meta || e.altKey) return
+  if (drawer.open || loading || !meta || e.altKey) return
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); $('search').click(); return }
   if (e.metaKey || e.ctrlKey || e.target.matches('input,select,textarea')) return
   const id = { ArrowLeft:'prev', ArrowRight:'next', b:'bookmark', B:'bookmark', ' ':'play' }[e.key]

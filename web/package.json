@@ -8,6 +8,7 @@
     "@tesseract.js-data/eng": "1.0.0",
     "fflate": "0.8.4",
     "lucide-static": "1.95.0",
+    "onnxruntime-web": "1.31.1",
     "pdfjs-dist": "6.5.438",
     "phonon-tts": "0.10.0",
     "playwright": "1.66.1",
@@ -16,6 +17,6 @@
   "scripts": {
     "build": "node build.mjs",
     "check": "cd core && blood test && blood check && blood lint",
-    "test": "node tests/documents.mjs && node tests/ocr.mjs && node tests/offline.mjs"
+    "test": "node tests/narration.mjs && node tests/tempo.mjs && node tests/replay.mjs && node tests/wave.mjs && node tests/documents.mjs && node tests/ocr.mjs && node tests/offline.mjs && node tests/tiny.mjs && node tests/ocr-retry.mjs && node tests/default-ocr.mjs && node tests/batch-reader.mjs && node tests/full-worker.mjs"
   }
 }

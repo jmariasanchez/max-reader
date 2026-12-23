@@ -32,8 +32,101 @@ Use a clean build directory. Use localhost or HTTPS for WebCrypto, AudioWorklet 
 - `core/` is capability-free Blood, compiled to an import-free wasm32 cdylib. Pure reducers own position bounds, passage stepping, bookmarks and MRU history, playback transitions, source permissions, digest/size decisions, a pinned registry, UTF-8 segmentation and a folded substring index. `src/core.js` owns WASM buffer lifetimes. Browser state is persisted by `store.js` using IndexedDB. Search returns up to 100 matching passages, not full-text ranking. The UI uses DOM text, native forms, dialogs and ranges instead of the `pkg/ui/web` scene's 12-plane frame ABI, canvas renderer and separate accessibility projection. This keeps text selectable and reflow native. No comparative UI benchmark is claimed.
 - `documents.js` adapts files to sections, outline and optional rendering. The native `pkg/pdf` probe returned 134 bytes of glyph codes rather than `Café 世界` on the two-page Unicode fixture and no raster image for scan pages. PDF.js decoded the text, resolved named destinations and rendered the scans. A 2,000-page mixed PDF extracted in 230 ms in one isolated Chrome run. Password-protected PDFs must be unlocked separately. Complex columns, math and reading order can be imperfect.
 - The ZIP/XML WASM spike read two EPUB spine items in 221,628 bytes of standalone WASM. In the shipped core, `pkg/zip` and `pkg/xml` verify and locate the container and OPF for archives up to 32 MiB. Larger files stay out of linear memory. Bounded fflate extraction selects HTML and navigation files, then inert HTML templates and DOMParser recover text, spine order, EPUB 3 nav and NCX. Not a fixed-layout or DRM reader. Input limit 512 MiB. Large books are processed eagerly and can exceed available memory.
-- `speech.js` verifies each asset, then gives local Blob URLs to the official `phonon-tts@0.10.0` WASM worker. It already streams cancellable PCM and includes normalization, tokenization and codec inference. No custom neural port or Blood crypto/TLS. The runtime's `q8` GGUF entry also loaded actual Q4K files in the benchmark. One CPU worker, no shared-memory threads, no COOP/COEP. `output.js` and `player.js` handle streaming, Media Session controls via `app.js`, and pitch-changing 0.5x to 2.5x resampling. Export is original-speed mono PCM WAV, passage or section up to 20 minutes. No M4A.
-- The shell precaches 229 static assets (11.29 to 11.32 MB uncompressed) in the background including PDF support, fonts and only the compatible speech runtime, selected with Phonon’s SIMD probe. This avoids a redundant 5.38 MB or larger download. Initial reader files total 516,215 bytes before transfer compression. The lock is persisted and enforced by the service worker, including across restarts. Model files stay in IndexedDB. Browser eviction, private mode, low quota, or another deployment origin can make a cache unavailable. OCR is requested only on **Scan this PDF page**: Tesseract English LSTM, 5,950,082 bytes total for worker, SIMD WASM and gzipped data. It is independent of narration language. OCR text is stored per page locally.
+- `speech.js` loads public files in parallel, verifies each one, then gives local Blob URLs to the official `phonon-tts@0.10.0` worker. Public Q8 tries hardware WebGPU, otherwise single-thread WASM. Q4K and gated models stay on CPU. There are no shared-memory threads or COOP/COEP requirements. A GPU failure before the first PCM can retry from verified bytes on CPU. An interrupted passage is not replayed after output begins. Public voice changes reuse the loaded model. The voice panel shows the chosen backend.
+- `output.js` groups English abbreviation fragments for narration without renumbering bookmarks, and prepares at most one passage ahead. `player.js` signals highlights on the first rendered sample, passes through 1× audio, and matches overlapping waveforms to preserve pitch from 0.5× to 2.5×. `app.js` handles Media Session. Quick passage and section downloads are limited to 20 minutes. All WAV exports use original-speed mono audio. No M4A.
+- The shell precaches PDF support, fonts and only the compatible speech runtime, selected with Phonon’s SIMD probe. This avoids a redundant 5.38 MB or larger download. The service worker enforces the persisted offline lock across restarts. Speech weights stay in IndexedDB. Optional OCR assets use the versioned OCR cache, not the shell. Browser eviction, private mode, low quota or a different deployment origin can make a cache unavailable.
+
+## Buffered playback and audiobooks (local build only)
+
+Open a PDF or EPUB and choose **Reader settings → Export → Create audiobook**. This reads from the beginning without moving the reading position. For pages with no text, first use **OCR on scans** or explicitly allow skipping. Keep the tab open. Starting narration, seeking, changing voices or switching books interrupts synthesis. There is no resume after interruption.
+
+Return to **Export** to listen offline, download the WAV, replace it or remove it. The saved copy is a snapshot, not synchronized highlighting. Later voice changes or OCR do not modify it. Download a backup before clearing site data. Local copies belong to this browser profile and site, not to other preview URLs.
+
+- `replay.js` caches up to 16 MiB of completed Float32 audio (about 175 seconds at 24 kHz) in this tab. Playback and exports share matching passages by text, model revision, quantization, language, voice and backend. Least recently used audio goes first. A different book, OCR edit or voice change clears the buffer. This cap excludes the model, in-flight audio and player.
+- `wave.js` converts speech to 16-bit PCM in blocks of at most 256 KiB. Each write finishes before another block is produced. Quick downloads keep encoded blocks, not a second continuous Float32 recording. Whole books stream into the origin private file system (OPFS), separate from the app cache and voice database. `audiobook.js` stages one WAV per book and replaces it only on successful close. Canceling before that leaves the previous copy intact.
+- Allow 172.8 MB per hour, plus space for the old file during replacement. Standard RIFF limits a single WAV to about 24 hours 51 minutes. Browser quota can be lower, private profiles may deny writes and browser storage can be evicted. Neither books nor audio are uploaded.
+
+Local checks, December 23, 2026: `npm run check`, `npm run build` and `npm test` passed (two existing dependency lint advisories). `node tests/audiobook.mjs "$PUBLIC_31M"` used Chrome with local public weights on a three-page PDF, covering explicit skip, OCR, replacement, 24 kHz download, replay reuse, disconnected reload, playback and removal. `node tests/accelerated.mjs "$PUBLIC_31M" dist "$ZOEY_SAFETENSORS"` covered GPU/CPU and quick export. In a separate two-section EPUB check the first section's PCM matched the full WAV prefix byte for byte. Five passage requests needed only three syntheses.
+
+After installing the optional Playwright browsers, `node tests/long-wave.mjs` exercises temporary disk-backed profiles. Chrome 159, Firefox 162 and WebKit 27.2 each wrote an 89,280,044-byte, 31-minute synthetic WAV and retained it after canceling a replacement. The replay cache held 16,704,000 bytes. This checks file handling and audio metadata, not half an hour of continuous inference, power usage or listening. The checks caught a stale page indicator during import and WebKit writing extra bytes from the last partial block. Both were fixed and retested.
+
+## PDF scanning and Indra Tiny weights
+
+Use **Reader settings → OCR on scans**. Prefer the PDF's text layer when it reads well. **Scan this PDF page** and **Scan page range** both load Indra Tiny on demand. **Scan with Tesseract** is a separate English-only alternative for one page (5,950,082 bytes). Retrying a line never downloads another engine.
+
+For a range, choose at least two pages and confirm replacement of the reader's saved text. Both end pages are included. A blank result leaves that page unchanged. Cancel or press Escape before saving to discard the entire pending range. The PDF itself is never edited. On success, the reader saves one IndexedDB record, reindexes with Blood and remaps positions by page and passage offset, not by matching words.
+
+The weights are learned numbers packaged with each ONNX computation graph. They are not executable Python, a dictionary of books, or a service. `build-tiny.mjs` fetches the following unmodified files from the [Apache-2.0 Tiny revision](https://huggingface.co/datalab-to/indra-tiny/tree/3ad0f39b22b21028792139f257a80986b51ea51b). A clean build needs internet for these files and the pinned runtime notices. Rebuilds reuse verified copies. SHA-256 pins cover the downloads. The build also emits integrity hashes for the entire lazy payload, checked by the worker adapter even on offline cache reads.
+
+| File | Bytes | Input and output |
+|---|---:|---|
+| `orient.onnx` | 60,475 | A 768 px square ink thumbnail gives orientation probabilities. Only confident quarter turns are applied. |
+| `det.onnx` | 114,083 | A page scaled to 1,024 px on the long side produces a text-band score and top/bottom distances at each half-resolution cell. |
+| `rec.onnx` | 298,242 | Variable-width crops, 96 px high including surrounding context, produce token IDs, valid lengths and scores. |
+| `meta.json` | 20,799 | Settings and the 1,697-token alphabet. This is metadata, not another model. |
+
+The three graphs total **472,800 bytes**. The roughly 15.4 MB uncompressed payload is mostly ONNX Runtime Web's 14,848,852-byte WASM binary. `tiny.js` transfers verified bytes and page bitmaps to one module worker. `tiny-worker.js` uses the single-thread WASM backend, without Pyodide, NumPy, OpenCV, a GPU or another PDF renderer. It groups neighboring text cells into lines, estimates small skews from long lines, and runs similarly sized crops together in bounded batches. Greedy CTC decoding removes blank IDs and collapses adjacent repeats. A blank between repeated letters preserves both letters. Geometry heuristics join wrapped prose for narration. The same sessions serve single pages and ranges and are released after 60 seconds idle or on cancellation during inference.
+
+If a detected line decodes to blank or scores below 50% mean token confidence, Tiny retries it **once** from the original image. It stretches the line horizontally by 2.5× (up to 4,096 pixels) and adjusts contrast using the central text band. To avoid reading amplified specks as text, the retry must score at least 80% and contain at least two letters or digits. These scores are heuristics, not accuracy guarantees.
+
+**Optional Indra OCR fallback.** Under **OCR on scans → Indra OCR fallback**, review the [license](src/indra-license.txt). If eligible for personal use, opt in and select `meta.json`, `rec.onnx`, `det.onnx` and `orient.onnx` together from the [pinned v1.2.0 checkpoint](https://huggingface.co/datalab-to/indra-ocr/tree/a04fa100e778192aa54d040a983983c6d3ee4ce5). `indra.js` checks names, exact sizes (6,014,631 bytes total) and SHA-256. The reader never downloads, uploads or persists those files. They stay in memory for this tab until deselected or reloaded. Only OCR text is saved.
+
+The same WASM worker opens the full Latin graphs only when Tiny still has a rejected line or no text. It preserves accepted lines and retries rejected crops with the larger recognizer and a 4× stretch if needed. On a completely unreadable page it can redo orientation and detection from the original bitmap. Unresolved lines are omitted. It cannot catch confident misreadings or lines missed entirely on an otherwise readable page. No Python, Pyodide or hosted inference. Sparse sideways text can still fail.
+
+This is a reader for printed, single-column Latin-script prose, not the full Indra pipeline. It does not load the learned layout/order or two table graphs. Expect mistakes with columns, tables, handwriting, non-Latin scripts, math, weak contrast, skew and hyphenated words. The 512-line safety limit aborts the range rather than saving a truncated page. Run `npm run build && npm test` to exercise the real weights, offline restart, corrupted cache, blank pages and aborts. The separate batch UI suite injects controlled results for interrupted jobs and storage failures.
+
+Local comparison before line retries on Apple M4, Chrome 159, three fresh profiles per implementation, December 23, 2026. The two implementations used the same 24 rasters (9 scanned PDF pages, 2 digital PDF pages, 13 clean EPUB renders). Cold time includes one scan with assets served on loopback. Warm time is the median for the 9 scans only. Nine-page time sums one cold and eight warm scans per run, then takes the median. Memory is sampled peak added renderer RSS across the full run, including intermediate tensors, bitmaps and runtime memory. It is not the weight size.
+
+| Tiny implementation | Cold | Warm scan | Estimated 9 scans | Gzip transfer | Added memory | EPUB word edits / 3,981 |
+|---|---:|---:|---:|---:|---:|---:|
+| Python-backed browser benchmark | 2.73 s | 383 ms | 5.76 s | 30.36 MB | 1,462 MiB | 7 |
+| Direct ONNX Web worker | 0.66 s | 312 ms | 3.07 s | 4.23 MB | 510 MiB | 5 |
+
+The PDF layers were not verified ground truth. On a separate 12-page public-domain scan set with reference transcriptions the direct worker made 29 normalized word edits out of 3,379, versus 28 for the Python-backed pipeline. The small differences do not establish a quality improvement. No book contents are part of the distribution.
+
+With retries enabled, all 36 pages produced identical text to the previous worker across three runs. The nine scanned pages took a median 312 ms warm versus 306 ms in the matched baseline. In a separate synthetic test, both previously dropped lines of horizontally compressed print were restored exactly. Six other synthetic cases (faint, blurred, small, tinted paper, dark paper and reversed print) were unchanged.
+
+## Accelerated preview, December 23, 2026
+
+[Protected Vercel preview](https://max-reader-blood-6pbwgn55f-jose-sanchezs-projects-3e7a6ba8.vercel.app) · `dpl_8aaDbMnHCwME5Jzda5JzMhkPEqMc`. This is separate from the public beta.
+
+**What takes time?** No inference runs during a static deployment. The warm local build took 0.49 s, `npm test` took 20.16 s, and the preview CLI took 25.95 s including a reported 3 s Vercel build. The first play downloads 65,051,089 bytes for Q8 and Reuben. In one slow Chrome profile the four public requests started within 1 ms of each other, 125 ms after the click. The transfer window lasted 55.03 s. Verification and storage of the last asset took 50 ms, worker startup 267 ms, first PCM 17 ms and worklet start another 5 ms. Total: 55.49 s. Restart was 21 ms in the same session or 288 ms after a cached reload. In separate fresh tests the local reader took 58.50 s and the live preview 7.20 s. Network conditions varied, so these are not deployment speedups. Saving a voice in advance avoids that transfer on first play.
+
+**Raw inference.** Apple M4, Chrome 159, loopback files, Reuben reading the eight passages in chapter 1 separately after one warmup. One repeatable run below. Warm TTFA is median time to first PCM, not audible playback. RTF is generation seconds divided by output seconds. Lower is better. All outputs were finite, non-silent 24 kHz. The earlier three-run Q8 medians were 8.78× CPU and 54.10× WebGPU. This measures throughput, not audio quality, power or a guarantee on other devices.
+
+| Backend | Load ms | Warm TTFA ms | Generated / audio s | RTF | × real time |
+|---|---:|---:|---:|---:|---:|
+| Q8 CPU, one thread | 169 | 20.8 | 4.023 / 35.20 | 0.1143 | 8.75 |
+| Q8 CPU, two threads (lab only) | 151 | 13.3 | 2.563 / 35.20 | 0.0728 | 13.73 |
+| Q8 CPU, three threads (lab only) | 156 | 11.4 | 2.196 / 35.20 | 0.0624 | 16.03 |
+| Q4K CPU, one thread | 255 | 40.0 | 4.337 / 34.40 | 0.1261 | 7.93 |
+| Q8 WebGPU | 245 | 5.8 | 0.681 / 35.44 | 0.0192 | 52.06 |
+
+Even CPU playback had headroom at 2.5× here. WebGPU helps sustained synthesis and export, but startup can take longer. The old player waited for a passage to drain before starting the next synthesis. Four instrumented 1× transitions previously added 48, 48, 53 and 48 ms. With one-ahead buffering, each new worklet boundary landed exactly one prior clip length after the preceding start, adding zero samples in that run. Pauses generated by the voice itself remain. A 220 Hz test tone stayed within 2 Hz across the 21 tested speeds. No subjective listening study.
+
+With fallback enabled, an offline paired run on the previous 12 reference pages and 24 local book rasters invoked full OCR on just one local page. It added one line, with unchanged text on the other 35. That line has no verified ground truth. Controlled tests recovered exact text from a condensed line, faint print and inverted faint print. This is not evidence of a general accuracy increase.
+
+Run the optional comparisons from `web/` after building. `PUBLIC_31M` is the absolute directory used by `tests/bench.mjs` and `INDRA` is a private local folder with the four files above. The first benchmark attempt against plain `dist` lacked `wasm-threads`, intentionally not deployed. Use an isolated fixture for the experimental rows:
+
+```sh
+node tests/accelerated.mjs "$PUBLIC_31M" dist "$ZOEY_SAFETENSORS"
+node tests/full-worker.mjs "$INDRA"
+node tests/full-reader.mjs "$INDRA"
+lab=$(mktemp -d)
+mkdir -p "$lab/dist/vendor"
+cp dist/core.js dist/core.wasm dist/sample.js "$lab/dist/"
+cp -R dist/vendor/phonon "$lab/dist/vendor/"
+cp -R node_modules/phonon-tts/wasm-threads "$lab/dist/vendor/phonon/"
+script="$PWD/tests/inference.mjs"
+(cd "$lab" && node "$script" "$PUBLIC_31M")
+```
+
+**Checks on this candidate:**
+
+- `npm run check` reported seven passing Blood tests (cached), successful check and two upstream large-copy advisories. `blood test --seeds 0:128` ran 512 cases, excluding the three non-seeded tests covered by the regular suite. `npm run build` emitted 282,322 bytes with zero imports. Source, build and test syntax checks, `git diff --check`, and `npm audit --omit=dev` completed with zero reported vulnerabilities.
+- `npm test` covered speech grouping, tempo, boundaries, cancellation, EPUB/PDF, offline updates, Tesseract, Tiny retries, default and range scans, and malformed full graphs. Initial panel ambiguity and short-clip buffering were fixed before the passing rerun. Additional real-model Chrome checks covered offline file validation and consent reset, fallback session reuse, GPU and CPU, simulated early/late GPU failures, warm voice switching, export and offline replay.
+- Both `reader.mjs` and `beta.mjs` completed locally and on the preview in Chrome. Coverage included gated rejection, seek, Q8/Q4K, voice switching, WAV, sample, EPUB, Unicode PDF, outline, Tesseract, desktop and narrow viewport layout, offline reload/playback, cache clearing and no page or console errors. A separate live synthetic PDF smoke verified lazy Tiny, offline rescan and disabled-by-default fallback. Restricted model tests stayed offline. No physical phone, Firefox, WebKit, gated speech or production promotion in this release check.
+- Audited 272 static files (38,819,564 bytes) and verified 234 shell and 10 lazy asset hashes. Only the three pinned Tiny ONNX graphs shipped. `vercel inspect` confirmed Ready/preview. Selected live shell, worker, license, PDF module, WASM and Tiny files matched the build. `/read/sample` served the shell, WASM and modules had correct types, `sw.js` used no-cache, no isolation headers were applied, and `/ocr/full/rec.onnx` returned 404.
 
 ## Segmentation benchmark, December 23, 2026
 

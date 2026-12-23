@@ -7,16 +7,18 @@ const template = await readFile(new URL('./sw-template.js', import.meta.url), 'u
 const digest = data => createHash('sha256').update(data)
 const shell = {}, ocr = {}
 
-// Allow only static runtime formats. In particular, never include voice or model weights.
+// No weights in the shell. Only the three packaged Tiny models may opt into lazy ONNX caching.
 const runtime = /\.(?:html|css|m?js|wasm|json|webmanifest|svg|png|ico|webp|jpe?g|woff2?|otf|ttf|pfb|bcmap|icc|txt)$/i
+const tinyModel = /^ocr\/tiny\/(?:det|rec|orient)\.onnx$/
 const entries = await readdir('dist', { recursive: true, withFileTypes: true })
 const paths = entries.filter(entry => entry.isFile()).map(entry =>
   relative('dist', join(entry.parentPath, entry.name)).split(sep).join('/'))
 for (const path of paths.sort()) {
-  if (path === 'sw.js' || path === 'vercel.json' || path.split('/').some(part =>
-    part.startsWith('.') || /(?:notices?|licenses?)|^(?:models?|weights?)$/i.test(part))) continue
+  if (path === 'sw.js' || path === 'vercel.json' || path === 'tiny-worker.js' || path.split('/').some(part =>
+    part.startsWith('.') || (path !== 'indra-license.txt' && /(?:notices?|licenses?)|^(?:models?|weights?)$/i.test(part)))) continue
   const lazy = path.startsWith('ocr/')
-  if (!runtime.test(path) && !(lazy && /\.(?:bin|traineddata(?:\.gz)?)$/i.test(path))) continue
+  const ocrData = lazy && (tinyModel.test(path) || /\.(?:bin|traineddata(?:\.gz)?)$/i.test(path))
+  if (!runtime.test(path) && !ocrData) continue
   const url = '/' + path.split('/').map(encodeURIComponent).join('/')
   const files = lazy ? ocr : shell
   files[url] = 'sha256-' + digest(await readFile(`dist/${path}`)).digest('base64')

@@ -9,8 +9,9 @@ const imports = WebAssembly.Module.imports(new WebAssembly.Module(wasm))
 if (imports.length) throw Error('Unexpected host dependencies')
 console.log(`Blood: ${wasm.length} bytes, zero imports`)
 for (const file of ls('src')) {
-  if (!['index.html','ocr-worker.js','ferry.svg'].includes(file)) copy('src/' + file, file)
+  if (!['index.html','ocr-worker.js','tiny-worker.js','ferry.svg'].includes(file)) copy('src/' + file, file)
 }
+const { tinySize } = await import('./build-tiny.mjs')
 const icons = new Set(['square','pause'])
 const html = read('src/index.html','utf8').replace(/<i data-icon="([\w-]+)"><\/i>/g, (_, name) => {
   icons.add(name)
@@ -21,6 +22,7 @@ const symbols = [...icons].map(name => {
   return `<symbol id="i-${name}" viewBox="0 0 24 24">${svg.split(/<svg[^>]+>/)[1].split('</svg>')[0]}</symbol>`
 })
 write('dist/index.html', html.replace('<!-- icons -->', `<svg style="display:none" aria-hidden="true">${symbols.join('')}</svg>`)
+  .replace('<!-- tiny-size -->', tinySize)
   .replace('<!-- ferry -->', read('src/ferry.svg','utf8')))
 for (const [font, style, output] of [['source-serif-4','standard','serif'],['inter','wght','sans']]) {
   copy(`node_modules/@fontsource-variable/${font}/files/${font}-latin-${style}-normal.woff2`, `${output}.woff2`)

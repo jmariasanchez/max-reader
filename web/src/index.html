@@ -37,6 +37,7 @@
     <nav aria-label="Sections"><button id="back"><i data-icon="chevron-left"></i>Previous</button><span id="sectionNumber"></span><button id="forward">Next<i data-icon="chevron-right"></i></button></nav>
   </main>
   <footer>
+    <button id="cancelBatch" hidden>Cancel scan</button>
     <output id="notice" hidden></output>
     <div id="player" role="group" aria-label="Narration">
       <div class="range"><input aria-label="Passage in book" id="seek" type="range" min="0" max="1" value="0"></div>
@@ -60,11 +61,12 @@
         <label for="theme">Theme</label><select id="theme"><option value="light">Paper</option><option value="dark">Night</option><option value="system">System</option></select>
         <label for="font">Typeface</label><select id="font"><option value="serif">Source Serif</option><option value="sans">Inter</option></select>
       </section>
-      <section id="speedPanel" hidden><label for="rate">Speed <output id="multiple"></output></label><input id="rate" type="range" min="0.5" max="2.5" step="0.1" value="1"><p>Changes playback speed and pitch. WAV exports keep the original voice.</p><button id="normal" class="action">Reset to 1×</button></section>
+      <section id="speedPanel" hidden><label for="rate">Speed <output id="multiple"></output></label><input id="rate" type="range" min="0.5" max="2.5" step="0.1" value="1"><p>Adjusts tempo while preserving pitch. WAV exports stay at 1×.</p><button id="normal" class="action">Reset to 1×</button></section>
       <section id="settingsPanel" hidden>
         <details id="voices" open><summary>Voice preview</summary>
           <label for="speaker">Narrator</label><select id="speaker"></select>
           <button class="action" id="preview"><i data-icon="volume-2"></i>Preview voice</button>
+          <p id="backend"></p>
         </details>
         <details id="models"><summary>Model &amp; language</summary>
           <label for="model">Phonon checkpoint</label><select id="model"></select>
@@ -87,14 +89,49 @@
           <button class="action" id="clearVoices" disabled>Clear saved voices</button>
         </details>
         <details id="scans"><summary>OCR on scans</summary>
-          <p>English recognition runs locally. The first scan loads the OCR worker and language data (about 6 MB).</p>
-          <button id="original" class="action">Show PDF page</button><button id="recognize" class="action">Scan this PDF page</button>
+          <p>Indra Tiny reads printed Latin-script text on this device. The first scan loads <!-- tiny-size -->. Your PDF stays unchanged.</p>
+          <button id="scanPage" class="action">Scan this PDF page</button><button id="original" class="action">Show PDF page</button>
+          <button id="recognize" class="action">Scan with Tesseract (English, 6 MB)</button>
+          <button type="button" id="fallbackToggle" aria-controls="fallback" aria-expanded="false">Indra OCR fallback</button>
+          <div id="fallback" hidden>
+            <p>Retry unreadable lines or an empty page with Datalab’s full Latin text models. No tables, math or other scripts. Local files only, for this tab.</p>
+            <p><a href="https://huggingface.co/datalab-to/indra-ocr/tree/a04fa100e778192aa54d040a983983c6d3ee4ce5" target="_blank" rel="noreferrer">Indra OCR v1.2.0</a> · unmodified weights · 6,014,631 bytes. Select meta.json, rec.onnx, det.onnx and orient.onnx.</p>
+            <p><a href="/indra-license.txt" target="_blank" rel="noopener">Datalab OpenRAIL-M license</a> · Personal use only here. Competing services and other restricted uses are prohibited.</p>
+            <label class="check"><input id="fullConsent" autocomplete="off" type="checkbox">I accept the license and qualify for personal use.</label>
+            <input id="fullFiles" autocomplete="off" type="file" multiple accept=".onnx,.json" aria-label="Local Indra OCR files" disabled>
+          </div>
+          <small id="fullStatus" role="status"></small>
+          <div id="batchScan" hidden>
+            <strong>Scan multiple pages</strong>
+            <p>Indra Tiny scans both end pages and everything between them (printed Latin script only). Blank results leave existing text unchanged.</p>
+            <div class="pair">
+              <div><label for="batchFrom">First page</label><input id="batchFrom" type="number" inputmode="numeric" min="1" required></div>
+              <div><label for="batchTo">Last page <output id="batchTotal"></output></label><input id="batchTo" type="number" inputmode="numeric" min="2" required></div>
+            </div>
+            <label class="check"><input type="checkbox" id="batchConsent" autocomplete="off"> Replace existing reader text and saved OCR in this range.</label>
+            <button id="recognizeBatch" class="action" disabled>Scan page range</button>
+          </div>
         </details>
-        <details><summary>Export</summary><p>Save local 24 kHz mono WAV, up to 20 minutes.</p>
+        <details id="exports"><summary>Export</summary>
+          <p>Quick download · 24 kHz mono WAV, up to 20 minutes.</p>
           <button class="action" id="wav">Export passage</button><button class="action" id="chapterWav">Export section</button>
+          <div id="audiobook">
+            <strong>Entire book</strong>
+            <p>Save one WAV in this browser to play offline or download. About 173 MB per hour, up to 24 hours 51 minutes. Keep this tab open until it finishes.</p>
+            <p id="bookCoverage"></p>
+            <label class="check" id="skipLabel" hidden><input type="checkbox" id="skipEmpty" autocomplete="off">Skip the pages or sections without text.</label>
+            <button class="action" id="bookWav" disabled>Create audiobook</button>
+            <button class="action" id="cancelBook" hidden>Cancel export</button>
+            <div id="savedAudio" hidden>
+              <p id="audioInfo"></p>
+              <audio id="audioFile" controls preload="metadata" aria-label="Saved audiobook"></audio>
+              <a id="downloadBook" download>Download WAV</a><button id="removeBookAudio">Remove audio</button>
+            </div>
+          </div>
         </details>
         <details id="privacy"><summary>Privacy &amp; local data</summary>
-          <p>Your books, scans, searches and audio are processed here, not uploaded. Books, reading history, bookmarks and voice files stay in this browser profile. Anyone using this profile can open them.</p>
+          <p>Your books, scans, searches and audio are processed here, not uploaded. Books, reading history, bookmarks, voice files and saved audiobooks stay in this browser profile. Anyone using this profile can open them.</p>
+          <p>Recent speech uses a temporary 16 MiB replay buffer. Remove a saved audiobook under Export. Download a copy before clearing browser data.</p>
           <p>Vercel serves the reader and optional OCR files. Hugging Face serves public voices and models when requested. Those services receive network information such as your IP address and the requested file, not the text you read. Gated checkpoints are local imports only.</p>
           <p>Use Offline cache to remove saved voices. To remove your entire local library and settings, clear this site’s data in your browser. Keep your original files separately.</p>
         </details>

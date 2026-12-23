@@ -1,0 +1,103 @@
+// build-sw.mjs prepends the content versions and same-origin asset manifests.
+const shellCache = `max-reader-shell-${version}`
+const ocrCache = `max-reader-ocr-${ocrVersion}`
+const stateCache = 'max-reader-offline-v1'
+const lockKey = '/.max-reader-lock'
+
+async function readLock() {
+  const response = await caches.match(lockKey, { cacheName: stateCache })
+  const value = await response?.json()
+  if (typeof value !== 'boolean') throw Error('Cannot verify the offline lock.')
+  return value
+}
+
+async function writeLock(value) {
+  const cache = await caches.open(stateCache)
+  await cache.put(lockKey, Response.json(value))
+  if (await readLock() !== value) throw Error('Could not save the offline lock.')
+  return value
+}
+
+async function install() {
+  if (!self.registration.active && !await caches.has(stateCache)) await writeLock(false)
+  const cache = await caches.open(shellCache)
+  // Match the Phonon worker's CPU choice instead of downloading two 5 MB engines.
+  const unused = WebAssembly.validate(new Uint8Array(simdProbe)) ? 'phonon_tts_simd_bg.wasm' : 'phonon_tts_bg.wasm'
+  const paths = Object.keys(shell).filter(path => path !== `/vendor/phonon/wasm/${unused}`)
+  // Bound concurrent downloads, including the PDF character maps. A waiting
+  // update must not continue downloading a new shell after the user locks.
+  for (let i = 0; i < paths.length; i += 16) {
+    if (await readLock()) throw Error('Unlock before updating the offline app.')
+    await Promise.all(paths.slice(i, i + 16).map(async path => {
+      const response = await fetch(path, {
+        credentials: 'same-origin', cache: 'reload', redirect: 'error',
+        // Protected previews may inject their toolbar into the HTML document.
+        integrity: path.endsWith('.html') ? '' : shell[path]
+      })
+      if (response.status !== 200) throw Error(`Could not save ${path} offline.`)
+      await cache.put(path, response)
+    }))
+  }
+}
+
+self.addEventListener('install', event => event.waitUntil(install()))
+self.addEventListener('activate', event => event.waitUntil((async () => {
+  // Normal activation waits for old clients to close. Preserve state and any
+  // previously downloaded OCR assets when only the app shell changed.
+  for (const name of await caches.keys()) {
+    if (/^max-reader-(shell|ocr)-[a-f0-9]{64}$/.test(name) && name !== shellCache && name !== ocrCache) {
+      await caches.delete(name)
+    }
+  }
+  await self.clients.claim()
+})()))
+
+// Serialize changes from every tab. Reads after a restart use persistent state,
+// never an in-memory default. Missing or unreadable state never allows fetch.
+let changes = Promise.resolve()
+self.addEventListener('message', event => {
+  const port = event.ports[0]
+  if (!port || event.data?.type !== 'max-reader:offline') return
+  changes = changes.then(async () => {
+    const { locked } = event.data
+    if (locked !== undefined && typeof locked !== 'boolean') throw Error('Invalid lock value.')
+    const value = locked === undefined ? await readLock() : await writeLock(locked)
+    port.postMessage({ locked: value })
+  }).catch(error => port.postMessage({ error: error.message }))
+  event.waitUntil(changes)
+})
+
+async function respond(request) {
+  const url = new URL(request.url)
+  const local = url.origin === self.location.origin && request.method === 'GET'
+  const path = url.pathname
+  const lazy = local && ocr[path] && !url.search
+  if (local) {
+    const key = shell[path] || lazy ? path : request.mode === 'navigate' ? '/index.html' : null
+    if (key) {
+      const hit = await caches.match(key, { cacheName: lazy ? ocrCache : shellCache })
+      if (hit) return hit
+    }
+  }
+  await changes
+  if (await readLock()) return Response.error()
+  if (!lazy) {
+    const response = await fetch(request)
+    // Firefox stalls when respondWith forwards the Hub's cross-origin redirect
+    // chain. Stream only the successful, CORS-approved model response instead.
+    if (url.origin === 'https://huggingface.co' && response.redirected && response.ok && response.type === 'cors') {
+      return new Response(response.body, { status: response.status, headers: response.headers })
+    }
+    return response
+  }
+
+  const response = await fetch(request, { integrity: ocr[path], redirect: 'error' })
+  if (response.status === 200) {
+    // Finish the put before the adapter can start an offline scan via caches.match.
+    const cache = await caches.open(ocrCache)
+    await cache.put(path, response.clone())
+  }
+  return response
+}
+
+self.addEventListener('fetch', event => event.respondWith(respond(event.request)))

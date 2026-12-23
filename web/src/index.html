@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <base href="/">
+  <title>Max Reader</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="preload" href="/serif.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <!-- icons -->
+  <header>
+    <div class="cluster"><button id="library" title="Library"><img src="/mark.svg" width="27" height="29" alt=""><strong>Max Reader</strong><i data-icon="chevron-down"></i></button>
+      <span class="line"></span><button id="open" title="Open PDF or EPUB"><i data-icon="folder-open"></i><span>Open book</span></button></div>
+    <div class="cluster">
+      <button id="locked" title="Offline lock" hidden><i data-icon="cloud-off"></i></button>
+      <button id="search" title="Search book (Ctrl or ⌘ F)"><i data-icon="search"></i></button>
+      <button id="bookmark" title="Bookmark passage (B)" aria-pressed="false"><i data-icon="bookmark"></i></button>
+      <span class="line"></span><button id="appearance" title="Reading appearance">Aa</button>
+      <button id="options" title="Reader settings"><i data-icon="settings-2"></i></button>
+    </div>
+    <input id="file" type="file" accept=".pdf,.epub" hidden>
+  </header>
+  <main>
+    <div id="heading">
+      <!-- ferry -->
+      <h1 id="title">The Night Ferry</h1>
+      <button id="chapter" title="Contents and bookmarks"><i data-icon="list"></i><span id="label"></span><i data-icon="chevron-down"></i></button>
+    </div>
+    <article id="pages" aria-label="Reading text"></article>
+    <div id="scan" hidden><p>No selectable text on this page.</p><button id="scanNow" class="action">Read scan with OCR</button></div>
+    <div id="facsimile"></div>
+    <nav aria-label="Sections"><button id="back"><i data-icon="chevron-left"></i>Previous</button><span id="sectionNumber"></span><button id="forward">Next<i data-icon="chevron-right"></i></button></nav>
+  </main>
+  <footer>
+    <output id="notice" hidden></output>
+    <div id="player" role="group" aria-label="Narration">
+      <div class="range"><input aria-label="Passage in book" id="seek" type="range" min="0" max="1" value="0"></div>
+      <button id="voice" title="Voice and model"><i data-icon="audio-lines"></i><span id="voiceName">Reuben</span><i data-icon="chevron-down"></i></button>
+      <div class="cluster transport">
+        <button id="prev" title="Previous passage (Left arrow)"><i data-icon="skip-back"></i></button>
+        <button id="play" title="Play (Space)" disabled><i data-icon="play"></i></button>
+        <button id="next" title="Next passage (Right arrow)"><i data-icon="skip-forward"></i></button>
+      </div>
+      <div class="cluster end"><span id="position"></span><button id="speed" title="Playback speed">1×</button></div>
+    </div>
+  </footer>
+  <dialog id="drawer" aria-labelledby="panelTitle">
+    <div class="dialogTop"><h2 id="panelTitle"></h2><button id="close" title="Close"><i data-icon="x"></i></button></div>
+    <div class="panels">
+      <section id="libraryPanel" hidden><button id="add" class="action"><i data-icon="plus"></i>Open PDF or EPUB</button><p>Books and reading positions stay in this browser.</p><div id="books"></div></section>
+      <section id="contentsPanel" hidden><div class="tabs"><button id="toc">Contents</button><button id="saved">Bookmarks</button><button id="recent">History</button></div><div id="chapters"></div></section>
+      <section id="searchPanel" hidden><input id="query" type="search" placeholder="Find in this book" aria-label="Search text"><div id="results"></div></section>
+      <section id="appearancePanel" hidden>
+        <label for="size">Text size <output id="pixels"></output></label><input id="size" type="range" min="16" max="32" step="1" value="21">
+        <label for="theme">Theme</label><select id="theme"><option value="light">Paper</option><option value="dark">Night</option><option value="system">System</option></select>
+        <label for="font">Typeface</label><select id="font"><option value="serif">Source Serif</option><option value="sans">Inter</option></select>
+      </section>
+      <section id="speedPanel" hidden><label for="rate">Speed <output id="multiple"></output></label><input id="rate" type="range" min="0.5" max="2.5" step="0.1" value="1"><p>Changes playback speed and pitch. WAV exports keep the original voice.</p><button id="normal" class="action">Reset to 1×</button></section>
+      <section id="settingsPanel" hidden>
+        <details id="voices" open><summary>Voice preview</summary>
+          <label for="speaker">Narrator</label><select id="speaker"></select>
+          <button class="action" id="preview"><i data-icon="volume-2"></i>Preview voice</button>
+        </details>
+        <details id="models"><summary>Model &amp; language</summary>
+          <label for="model">Phonon checkpoint</label><select id="model"></select>
+          <div class="pair"><div><label for="language">Language</label><select id="language"></select></div><div><label for="quant">Weights</label><select id="quant"></select></div></div>
+          <p id="license"></p><p id="repo"></p>
+          <div id="gated" hidden>
+            <p>Gated · local files only. Obtain access from Gradium separately. Choose the three files below from this revision. They stay on this device.</p>
+            <label class="check"><input type="checkbox" id="consent" autocomplete="off"> I have access and will use this checkpoint only for noncommercial purposes.</label>
+            <input type="file" id="weights" autocomplete="off" multiple accept=".json,.gguf" aria-label="Local checkpoint files" disabled>
+          </div>
+          <div id="files"></div>
+        </details>
+        <p id="cacheStatus"></p>
+        <details id="storage"><summary>Offline cache</summary>
+          <p id="shell">Checking offline reader…</p>
+          <button class="action" id="save">Save selected voice</button>
+          <label class="check"><input type="checkbox" id="lock" autocomplete="off" disabled>Go offline</label>
+          <p>Blocks new network requests. Only previously saved assets and local files will work.</p>
+          <p id="voiceStorage"></p>
+          <button class="action" id="clearVoices" disabled>Clear saved voices</button>
+        </details>
+        <details id="scans"><summary>OCR on scans</summary>
+          <p>English recognition runs locally. The first scan loads the OCR worker and language data (about 6 MB).</p>
+          <button id="original" class="action">Show PDF page</button><button id="recognize" class="action">Scan this PDF page</button>
+        </details>
+        <details><summary>Export</summary><p>Save local 24 kHz mono WAV, up to 20 minutes.</p>
+          <button class="action" id="wav">Export passage</button><button class="action" id="chapterWav">Export section</button>
+        </details>
+        <details id="privacy"><summary>Privacy &amp; local data</summary>
+          <p>Your books, scans, searches and audio are processed here, not uploaded. Books, reading history, bookmarks and voice files stay in this browser profile. Anyone using this profile can open them.</p>
+          <p>Vercel serves the reader and optional OCR files. Hugging Face serves public voices and models when requested. Those services receive network information such as your IP address and the requested file, not the text you read. Gated checkpoints are local imports only.</p>
+          <p>Use Offline cache to remove saved voices. To remove your entire local library and settings, clear this site’s data in your browser. Keep your original files separately.</p>
+        </details>
+        <details><summary>Keyboard shortcuts</summary><p>Space: play or pause<br>← / →: move by passage<br>B: toggle bookmark<br>Ctrl or ⌘ F: search<br>Escape: close panel or stop</p></details>
+      </section>
+    </div>
+    <output id="panelMessage" hidden></output>
+  </dialog>
+  <noscript>Enable JavaScript to run this local WebAssembly reader.</noscript>
+</body></html>

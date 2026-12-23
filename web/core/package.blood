@@ -1,0 +1,6 @@
+Package {
+    name: "reader"
+    caps: []
+    ffi: Ffi { symbols: ["mr_*"] }
+    deps: [Dep { name: "zip", source: .Blood }, Dep { name: "xml", source: .Blood }]
+}

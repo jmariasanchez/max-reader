@@ -1,0 +1,37 @@
+namespace reader
+
+// Locate the package with a bounded scanner, without loading external entities.
+priv fn rootfile(data: [u8]) -> str {
+    let scanner = xml.Scanner.new()
+    scanner.try_push(data) ?? { return "" }
+    scanner.finish()
+    loop {
+        match scanner.next() ?? { return "" } {
+            .Token { token } => {
+                if token.named(scanner.buffer(), "rootfile") {
+                    if token.attr(scanner.buffer(), "full-path") is .Some(attr) {
+                        return attr.value(scanner.buffer())
+                    }
+                }
+            },
+            .NeedMore | .Eof => return "",
+        }
+    }
+}
+
+// Length-prefixed by the return value. A NUL separates the path and OPF XML.
+// The caller can retry with the exact output length for unusual large manifests.
+@export("mr_opf") pub fn opf(data: [u8], mut dest: [u8]) -> u32 {
+    let zipfile = zip.Archive.from_bytes(data) ?? { return 0 }
+    let container = zipfile.bytes("META-INF/container.xml", zip.Options { max_inflate_bytes: 1048576 }) ?? { return 0 }
+    let path = rootfile(container)
+    if path.is_empty() { return 0 }
+    let content = zipfile.bytes(path, zip.Options { max_inflate_bytes: 16777216 }) ?? { return 0 }
+    let size = path.len() + 1 + content.len()
+    if size <= dest.len() {
+        for i in 0..path.len() { dest[i] = path.byte(i) }
+        dest[path.len()] = 0
+        for i in 0..content.len() { dest[path.len() + 1 + i] = content[i] }
+    }
+    size.to_u32()
+}

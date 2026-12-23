@@ -1,0 +1,383 @@
+namespace reader
+
+// Hugging Face public API pins, 2026-12-22. gitBlob is used only for gated
+// JSON files when no content SHA-256 is published. Never fetch gated files.
+@export("mr_catalog") pub fn catalog(mut dest: [u8]) -> u32 {
+    write_text("""
+{
+  "voiceRepo": {
+    "repo": "gradium/phonon-voices",
+    "revision": "6eb682034a8b7ddf8b0cc14664975b93f1bcb403",
+    "license": "apache-2.0",
+    "gated": false
+  },
+  "voices": {
+    "Zoey": {
+      "lang": "en",
+      "locale": "en-us",
+      "path": "voices/NbpkqMVS3CJeq2j8.safetensors",
+      "size": 256136,
+      "sha256": "97c7f8c253413574406ab80dd23f49c3ebb2517163b00a9bf86b9c4cf43e7e23"
+    },
+    "Freya": {
+      "lang": "en",
+      "locale": "en-gb",
+      "path": "voices/GgfEkEJtxZR7gnpy.safetensors",
+      "size": 256136,
+      "sha256": "eb3cd47418349e618408c16bea7153988b3ad04b41a6033039dd474a9a4dcd23"
+    },
+    "Noa": {
+      "lang": "es",
+      "locale": "es-es",
+      "path": "voices/b6FvJAiokjdqIti4.safetensors",
+      "size": 256136,
+      "sha256": "0bc37938a306a35f6c9f8ea53ccca14c5fc8b5575850f0cd15b352f4c3ce826e"
+    },
+    "Borja": {
+      "lang": "es",
+      "locale": "es-es",
+      "path": "voices/tIjCgP8v3RY8UpgM.safetensors",
+      "size": 256136,
+      "sha256": "fc8828dcdad4a09b7066b9008b108b77976ec4880d531da7761ded9a431bd208"
+    },
+    "Nele": {
+      "lang": "de",
+      "locale": "de-de",
+      "path": "voices/2A2fFf8SkDEJ8nzx.safetensors",
+      "size": 256136,
+      "sha256": "5d5ad59fdd4642cd162f082873b27f658705a5d8598957d6274b30bf4bd4dc0b"
+    },
+    "Anton": {
+      "lang": "de",
+      "locale": "de-de",
+      "path": "voices/3ZKKapPOvuWFcw9f.safetensors",
+      "size": 256136,
+      "sha256": "b645c79148a02f6cd2ef7a6b3658373166e19a9a1c49fb81408be5d79667e6cb"
+    },
+    "Noémie": {
+      "lang": "fr",
+      "locale": "fr-fr",
+      "path": "voices/FXxJ9mANRq6BCTX5.safetensors",
+      "size": 256136,
+      "sha256": "9f575447f6908727214c2a855e0e33a7c316e9360a0d8b66c6ccaa8f6e15dade"
+    },
+    "Jules": {
+      "lang": "fr",
+      "locale": "fr-fr",
+      "path": "voices/YKeBw3OV1RgpdhLh.safetensors",
+      "size": 256136,
+      "sha256": "16c1df0d46be869159d4a40c81b888eaa8dbc494045e57b24d293384149f008e"
+    },
+    "Isadora": {
+      "lang": "pt",
+      "locale": "pt-br",
+      "path": "voices/CtNvKUUMrx1h56ih.safetensors",
+      "size": 256136,
+      "sha256": "ad6f5ca7df38abbb15b85a09613b14ebd76d70108d5420e6f21486a6a10154c9"
+    },
+    "Davi": {
+      "lang": "pt",
+      "locale": "pt-br",
+      "path": "voices/NuUr_x5V90hSHzCJ.safetensors",
+      "size": 256136,
+      "sha256": "593c8c56619008116b30d7ad1bae5433d6834060b5b757e51799574601badd99"
+    },
+    "Reuben": {
+      "lang": "en",
+      "locale": "en-gb",
+      "path": "voices/CF0NgaMwHMMrHZn0.safetensors",
+      "size": 256136,
+      "sha256": "dc537478eaadc1a5257fcda2e3501ab81e14c111a5d95a5838f350db2afd0f1a"
+    }
+  },
+  "models": [
+    {
+      "repo": "gradium/phonon-31m-en",
+      "revision": "a924866d9e6e2ad91fc3c797d3ef28587f021026",
+      "parameters": 31000000,
+      "license": "apache-2.0",
+      "gated": false,
+      "runtime": {
+        "name": "phonon-tts",
+        "version": "0.10.0",
+        "quant": "q8",
+        "threads": 1,
+        "device": "cpu",
+        "rate": 24000
+      },
+      "languages": [
+        "en"
+      ],
+      "config": {
+        "path": "config.json",
+        "size": 4634,
+        "sha256": "b5d0f88353638370d94035b7d73d7d6577c0554d78f8d7ecfd40490aae39ae85"
+      },
+      "tokenizer": {
+        "path": "tokenizer.json",
+        "size": 277967,
+        "sha256": "691a00068fa7b989f2f3e5ae5daa2d1a5bb319f2d5360deafcfb19a8bb6e7936"
+      },
+      "weights": {
+        "q8": {
+          "path": "model.q8.gguf",
+          "size": 64512352,
+          "sha256": "a7d9aad2cd6dc66473f24a08bc6d2939030ef4d751ef82349361fbef3272dbae"
+        },
+        "q4k": {
+          "path": "model.q4k.gguf",
+          "size": 55075168,
+          "sha256": "b89e867e995b45835cbe30564fe360178fb39f1fe457c13e1e559c2e4260e4f3"
+        }
+      },
+      "speakers": {
+        "en": {
+          "lang": "en",
+          "voices": [
+            "Reuben",
+            "Zoey",
+            "Freya"
+          ]
+        }
+      }
+    },
+    {
+      "repo": "gradium/phonon-13.3m-en",
+      "revision": "fb260bbbc18775db0b85c2b736fa03b855787e84",
+      "parameters": 13300000,
+      "license": "cc-by-nc-4.0",
+      "gated": "auto",
+      "runtime": {
+        "name": "phonon-tts",
+        "version": "0.10.0",
+        "quant": "q8",
+        "threads": 1,
+        "device": "cpu",
+        "rate": 24000
+      },
+      "languages": [
+        "en"
+      ],
+      "config": {
+        "path": "config.json",
+        "size": 4342,
+        "gitBlob": "d0c48f0aa2af1b483a26f0f00528fd0b2e51c2ea"
+      },
+      "tokenizer": {
+        "path": "tokenizer.json",
+        "size": 275519,
+        "gitBlob": "d7b767c0524c9d18622e04e5c860917e74d3dbaf"
+      },
+      "weights": {
+        "q8": {
+          "path": "model.q8.gguf",
+          "size": 22149792,
+          "sha256": "76451f2ac8c4657c77ecb6001ac8679e36fb1c3b443081edda525a59c9be0923"
+        }
+      },
+      "speakers": {
+        "en": {
+          "lang": "en",
+          "voices": [
+            "Reuben",
+            "Zoey",
+            "Freya"
+          ]
+        }
+      }
+    },
+    {
+      "repo": "gradium/phonon-6.8m-en",
+      "revision": "a21bf90c56fd45b5743289ff68aff84664015de9",
+      "parameters": 6800000,
+      "license": "cc-by-nc-4.0",
+      "gated": "auto",
+      "runtime": {
+        "name": "phonon-tts",
+        "version": "0.10.0",
+        "quant": "q8",
+        "threads": 1,
+        "device": "cpu",
+        "rate": 24000
+      },
+      "languages": [
+        "en"
+      ],
+      "config": {
+        "path": "config.json",
+        "size": 4314,
+        "gitBlob": "afb08850c7f07554c2f90ce6c40b00891d193c5c"
+      },
+      "tokenizer": {
+        "path": "tokenizer.json",
+        "size": 275519,
+        "gitBlob": "d7b767c0524c9d18622e04e5c860917e74d3dbaf"
+      },
+      "weights": {
+        "q8": {
+          "path": "model.q8.gguf",
+          "size": 14625440,
+          "sha256": "7cb8106a65d662086a93111cc144b01daee5d264626bb481aa788f699f370183"
+        }
+      },
+      "speakers": {
+        "en": {
+          "lang": "en",
+          "voices": [
+            "Reuben",
+            "Zoey",
+            "Freya"
+          ]
+        }
+      }
+    },
+    {
+      "repo": "gradium/phonon-4.5m-en-9voices",
+      "revision": "2a60927c28589173ebd782be326de5a531dfc9e0",
+      "parameters": 4500000,
+      "license": "cc-by-nc-4.0",
+      "gated": "auto",
+      "runtime": {
+        "name": "phonon-tts",
+        "version": "0.10.0",
+        "quant": "q8",
+        "threads": 1,
+        "device": "cpu",
+        "rate": 24000
+      },
+      "languages": [
+        "en"
+      ],
+      "config": {
+        "path": "config.json",
+        "size": 2723,
+        "gitBlob": "e12e5174dd19900fbbf22446e57fd6cfad7724e8"
+      },
+      "tokenizer": {
+        "path": "tokenizer.json",
+        "size": 277967,
+        "sha256": "691a00068fa7b989f2f3e5ae5daa2d1a5bb319f2d5360deafcfb19a8bb6e7936"
+      },
+      "weights": {
+        "q8": {
+          "path": "model.q8.gguf",
+          "size": 11505152,
+          "sha256": "655374cc3af17bd2f1e1e49960ae68900ed7dc146114ca2674ca84b1f6ee505c"
+        }
+      },
+      "speakers": {
+        "en": {
+          "lang": "en",
+          "voices": [
+            "Tilly",
+            "Reuben",
+            "Sterling",
+            "Russell",
+            "Toby",
+            "Harper",
+            "Marlowe",
+            "Brooklyn",
+            "Freya"
+          ]
+        }
+      },
+      "conditions": {
+        "voice_name": {
+          "Tilly": "4rdlkbxRv4m3UQTW.ba7a5a45@300",
+          "Reuben": "CF0NgaMwHMMrHZn0.ba7a5a45@300",
+          "Sterling": "6MFfc37kq0sBjBjy.ba7a5a45@300",
+          "Russell": "_6Aslh2DxfmnRLmP.ba7a5a45@300",
+          "Toby": "dME3IWyZBvmh1n1q.ba7a5a45@300",
+          "Harper": "4SZHfMpw-p46Ywgs.ba7a5a45@300",
+          "Marlowe": "Bla6SbVMczYnOhfK.ba7a5a45@300",
+          "Brooklyn": "D6COLz20Hw7uh3UK.ba7a5a45@300",
+          "Freya": "GgfEkEJtxZR7gnpy.ba7a5a45@300"
+        }
+      }
+    },
+    {
+      "repo": "gradium/phonon-40m-multilingual",
+      "revision": "fa10c749e661c88989b7cf5506243ec6f3ee71f1",
+      "parameters": 40000000,
+      "license": "cc-by-nc-4.0",
+      "gated": "auto",
+      "runtime": {
+        "name": "phonon-tts",
+        "version": "0.10.0",
+        "quant": "q8",
+        "threads": 1,
+        "device": "cpu",
+        "rate": 24000
+      },
+      "languages": [
+        "en",
+        "fr",
+        "de",
+        "es",
+        "pt"
+      ],
+      "config": {
+        "path": "config.json",
+        "size": 4674,
+        "gitBlob": "5ddd955511e851a1f8c744ac23b69eb6000565d5"
+      },
+      "tokenizer": {
+        "path": "tokenizer.json",
+        "size": 277749,
+        "gitBlob": "e2d7bebf27916234f26883ad8e55c5219d0ae148"
+      },
+      "weights": {
+        "q8": {
+          "path": "model.q8.gguf",
+          "size": 74553568,
+          "sha256": "96fa067813244e0c6c5997b98ec2596b65ec8574b14916b48e97db056ff97e27"
+        },
+        "q4k": {
+          "path": "model.q4k.gguf",
+          "size": 60397792,
+          "sha256": "e747dba85aad8ab0e2bd8b04cf32815e0b110a90e95353dcdfa9c1817fb2adce"
+        }
+      },
+      "speakers": {
+        "en": {
+          "lang": "en",
+          "voices": [
+            "Reuben",
+            "Zoey",
+            "Freya"
+          ]
+        },
+        "fr": {
+          "lang": "fr",
+          "voices": [
+            "Noémie",
+            "Jules"
+          ]
+        },
+        "de": {
+          "lang": "de",
+          "voices": [
+            "Nele",
+            "Anton"
+          ]
+        },
+        "es": {
+          "lang": "es",
+          "voices": [
+            "Noa",
+            "Borja"
+          ]
+        },
+        "pt": {
+          "lang": "pt",
+          "voices": [
+            "Isadora",
+            "Davi"
+          ]
+        }
+      }
+    }
+  ]
+}
+""", mut dest)
+}

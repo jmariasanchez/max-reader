@@ -1,0 +1,12 @@
+namespace reader
+
+test "EPUB package path and OPF survive stored and deflated members" {
+    let file = zip.Archive.new()
+    file.put("META-INF/container.xml", "<container><rootfile full-path='OPS/b.opf'/></container>", .Deflated)?
+    file.put("OPS/b.opf", "<package/>", .Stored)?
+    let data = zip.Archive.to_bytes(file)
+    let bytes = std.bytes.of_str("............................")
+    assert opf(data, mut bytes.items.slice_mut(0, 28)) == 20
+    assert bytes[9] == 0 && bytes[10] == 60
+    assert opf("not a zip", mut bytes.items.slice_mut(0, 28)) == 0
+}

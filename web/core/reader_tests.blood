@@ -1,0 +1,76 @@
+namespace reader
+
+test "navigation stays inside the book" (seed: u64) {
+    let count = (seed % 100).to_u32() + 1
+    assert step(0, count, false) == 0
+    assert step(count, count, true) == count - 1
+}
+
+test "seek and stale worker events obey transport" (seed: u64) {
+    let state: u32 = 0
+    for i in 0..128 {
+        let event = ((seed % 41 + i * i + i / 3) % 8).to_u32()
+        let next = transport(state, event)
+        assert next <= 4
+        if event == 3 || event == 5 { assert next == 0 }
+        if event == 1 && state != 1 { assert next == state }
+        if next == 3 { assert state == 3 || state == 2 }
+        state = next
+    }
+    assert transport(transport(2, 4), 1) == 2
+    assert transport(transport(2, 3), 1) == 0
+}
+
+test "segmentation preserves UTF-8 and makes bounded progress" (seed: u64) {
+    let s = "She said, “Hello!” One. Two? 三。"
+    for i in 0..(seed % 150 + 100) { s.push("é船") }
+    let ends = Vec.new<u32>()
+    for i in 0..40 { ends.push(0) }
+    let n = segment(s, mut ends.items.slice_mut(0, 40))
+    assert n >= 5
+    let last: u64 = 0
+    for i in 0..n.to_u64() {
+        let end = ends[i].to_u64()
+        assert end > last && end <= last + 300 && s.is_char_boundary(end)
+        last = end
+    }
+    assert last == s.len()
+}
+
+test "asset sources fail closed" (seed: u64) {
+    for i in 0..64 {
+        let x = seed ^ i
+        let gate = x & 1 != 0
+        let open = x & 2 != 0
+        let opt = x & 4 != 0
+        let cached = x & 8 != 0
+        let offline = x & 16 != 0
+        let supported = x & 32 != 0
+        let route = source(gate, open, opt, cached, offline, supported)
+        if gate || !open || offline { assert route != 3 }
+        if !supported || ((gate || !open) && !opt) { assert route == 0 }
+        if route == 1 { assert cached }
+    }
+    let pin = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    assert validate(7, 7, pin, pin)
+    assert !validate(7, 6, pin, pin)
+    assert !validate(7, 7, pin, "short")
+}
+
+test "bookmark toggles and recent history" {
+    let list: Vec<u32> = [3, 5, 0]
+    assert record(mut list.items.slice_mut(0, 3), 2, 1, false) == 3
+    assert list[0] == 1 && list[2] == 5
+    assert record(mut list.items.slice_mut(0, 3), 3, 3, false) == 2
+    assert record(mut list.items.slice_mut(0, 3), 2, 5, true) == 2
+    assert list[0] == 5 && list[1] == 1
+    assert position(100, 3) == 2
+}
+
+test "search folds accents and reports matching rows" {
+    let rows: Vec<u32> = [0, 0]
+    let bytes = std.bytes.of_str("aaaaaaaaaaaaaaaa")
+    let n = index("one\nÉté", mut bytes.items.slice_mut(0, 16))
+    assert search(bytes[0..n.to_u64()], "ÉT", mut rows.items.slice_mut(0, 2)) == 1
+    assert rows[0] == 1
+}

@@ -1,0 +1,12 @@
+<svg id="ferry" aria-hidden="true" viewBox="0 0 224 72" xmlns="http://www.w3.org/2000/svg" fill="currentColor">
+  <path d="M158 4a13 13 0 1 0 14 20A14 14 0 0 1 158 4Z"/>
+  <path d="M66 19h6m-3-3v6m66-10h4m-2-2v4m49 13h5m-2.5-2.5v5M92 8h3m-1.5-1.5v3" stroke="currentColor"/>
+  <circle cx="154" cy="33" r="1"/><circle cx="179" cy="8" r="1"/><circle cx="48" cy="30" r="1"/>
+  <path d="m70 46 69-2 16-4-9 11H76Z M81 44v-9h49l5 7-54 2Zm10-11v-6h26l3 6Zm7-8-2-8h7l1 8Z"/>
+  <path d="M125 35V16m-4 5h10m-51 24v-6h-6v6m45-10 6-14 16 23m4-2v-6" stroke="currentColor" fill="none" stroke-width="1.2"/>
+  <path d="M85 39h44M94 30h21" stroke="var(--page)" stroke-width="2.6" stroke-dasharray="4 3"/>
+  <g stroke="currentColor" fill="none" stroke-linecap="round" stroke-width="1.25">
+    <path d="M14 51h48m-32-4h21m3 0h10m95 3h51m-41-4h22m-150 9h47m7 0h49m8 0h33M65 59h44m4 0h46m-72 4h46m6 0h5m-35 4h10"/>
+    <path d="M88 21q-8-4-13-11m9 12-8-4m-25 2q6-1 7 3 1-4 6-5" opacity=".65"/>
+  </g>
+</svg>

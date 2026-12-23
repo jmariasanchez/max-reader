@@ -43,6 +43,21 @@ export async function put(name, key, value) {
 export const keys = name => run(name, false, s => s.getAllKeys())
 export const clearVoices = () => run('assets', true, s => s.clear())
 export const all = name => run(name, false, s => s.getAll())
+
+// Draft audio and the cursor that makes it resumable must commit together.
+export const draft = id => get('settings', ['draft', id])
+export const chunk = (id, index) => get('settings', ['pcm', id, index])
+export const timeline = id => get('settings', ['timeline', id])
+export const checkpoint = (id, state, block) => run('settings', true, s => {
+  s.put(block, ['pcm', id, state.parts - 1])
+  return s.put(state, ['draft', id])
+})
+export const finishDraft = (id, timing) => run('settings', true, s => {
+  s.delete(IDBKeyRange.bound(['pcm', id, 0], ['pcm', id, Infinity]))
+  if (timing) s.put(timing, ['timeline', id])
+  return s.delete(['draft', id])
+})
+export const forgetTimeline = id => run('settings', true, s => s.delete(['timeline', id]))
 export async function digest(buffer, algorithm = 'SHA-256') {
   const hash = await crypto.subtle.digest(algorithm, buffer)
   return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join('')

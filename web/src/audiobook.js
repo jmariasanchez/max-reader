@@ -1,5 +1,6 @@
 import { narration } from './output.js'
 import { writeWave } from './wave.js'
+import { draft, finishDraft, forgetTimeline } from './store.js'
 
 // Normal playback stops at a blank scan. Book export may cross one only after
 // the user has seen the affected pages and explicitly allowed skipping them.
@@ -50,13 +51,27 @@ async function change(id, previous, action) {
 }
 
 export function removeAudio(id, previous) {
-  return change(id, previous, (dir, name) => dir.removeEntry(name))
+  return change(id, previous, async (dir, name) => {
+    await dir.removeEntry(name)
+    await forgetTimeline(id)
+  })
 }
 
-export function saveAudio(id, previous, engine, passages, signal, progress) {
+export function discardDraft(id, previous, token) {
+  return change(id, previous, async () => {
+    if ((await draft(id))?.token !== token) throw Error('Draft changed. Reopen Export to refresh it.')
+    await finishDraft(id)
+  })
+}
+
+export function saveAudio(id, previous, engine, passages, signal, progress, options) {
   return change(id, previous, async (dir, name) => {
     signal.throwIfAborted()
     const handle = await dir.getFileHandle(name, { create: true })
+    if (options) {
+      const { renderBook } = await import('./render-book.js')
+      return renderBook(id, handle, engine, passages, signal, progress, options)
+    }
     // createWritable stages changes. Only a successful close replaces the file.
     const sink = await handle.createWritable()
     await writeWave(sink, engine, passages, signal, progress)

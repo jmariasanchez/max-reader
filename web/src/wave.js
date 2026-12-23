@@ -1,7 +1,8 @@
 const rate = 24000
 const maxSamples = Math.floor((0xffffffff - 36) / 2) // RIFF size excludes the first 8 bytes.
 
-function header(samples) {
+export function header(samples) {
+  if (samples > maxSamples) throw Error('Audio exceeds the standard RIFF WAV size limit (4 GiB).')
   const bytes = new Uint8Array(44), view = new DataView(bytes.buffer)
   const ascii = new TextEncoder()
   bytes.set(ascii.encode('RIFF'), 0)
@@ -19,7 +20,7 @@ function header(samples) {
   return bytes
 }
 
-export async function writeWave(writable, engine, passages, signal, report) {
+export async function writeWave(writable, engine, passages, signal, report, boundary) {
   const write = async bytes => {
     await writable.write(bytes)
     signal.throwIfAborted()
@@ -32,7 +33,7 @@ export async function writeWave(writable, engine, passages, signal, report) {
     await write(header(0))
     const block = new Uint8Array(256 * 1024), view = new DataView(block.buffer)
     let used = 0, samples = 0, reported = 0, nextReport = 0, last
-    for await (const { text, position, section } of passages) {
+    for await (const { text, position, section, end } of passages) {
       signal.throwIfAborted()
       if (typeof text !== 'string' || !text.trim()) throw Error('Empty passage to export.')
       const start = samples
@@ -63,6 +64,7 @@ export async function writeWave(writable, engine, passages, signal, report) {
       }
       signal.throwIfAborted()
       if (samples === start) throw Error('No speech produced for this passage.')
+      boundary?.({ position, end, section, start })
     }
     signal.throwIfAborted()
     if (!samples) throw Error('No audio to export.')

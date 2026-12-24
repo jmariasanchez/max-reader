@@ -40,6 +40,34 @@ async function pdfOutline(pdf) {
   return entries
 }
 
+async function pdfFieldText(page, items, text) {
+  const annotations = await page.getAnnotations({ intent: 'display' }).catch(() => [])
+  if (!annotations.length) return ''
+  const [left, bottom, right, top] = page.view
+  const seen = new Set(text.split('\n').map(line => clean(line).trim()))
+  for (const item of items) seen.add(clean(item.str).trim())
+  const lines = []
+  for (const field of annotations) {
+    if (field.subtype !== 'Widget' || field.hidden || field.password || (field.annotationFlags & 1)) continue
+    if (field.fieldType !== 'Tx' && field.fieldType !== 'Ch') continue
+    const [x, y, x2, y2] = field.rect
+    if (Math.max(x, left) >= Math.min(x2, right) || Math.max(y, bottom) >= Math.min(y2, top)) continue
+
+    // Choice fields store export codes rather than the labels shown to readers.
+    const options = new Map(field.options?.map(option => [option.exportValue, option.displayValue]))
+    const values = Array.isArray(field.fieldValue) ? field.fieldValue : [field.fieldValue]
+    for (const value of values) {
+      const display = options.get(value) ?? value
+      if (typeof display !== 'string') continue
+      const line = clean(display.replace(/\r\n?/g, '\n')).trim()
+      if (!line || seen.has(line)) continue
+      seen.add(line)
+      lines.push(line)
+    }
+  }
+  return lines.join('\n')
+}
+
 async function openPdf(data, fallback) {
   const { getDocument, GlobalWorkerOptions } = await import('/vendor/pdf/pdf.mjs')
   const base = '/vendor/pdf/'
@@ -55,15 +83,21 @@ async function openPdf(data, fallback) {
     const sections = []
     for (let n = 1; n <= pdf.numPages; n++) {
       // Keep page numbers and outline targets intact if one page cannot be read.
-      let page, text = ''
+      let page, text = '', fields = ''
       try {
         page = await pdf.getPage(n)
         const { items } = await page.getTextContent()
         text = items.map(item => item.str + (item.hasEOL ? '\n' : '')).join('')
+        if (metadata?.info.IsAcroFormPresent) fields = await pdfFieldText(page, items, text)
       } catch (error) {
         if (error.name !== 'UnknownErrorException' && error.name !== 'FormatError') throw error
       } finally { page?.cleanup() }
-      sections.push({ label: `Page ${n}`, text: clean(text).trim() })
+      const section = { label: `Page ${n}`, text: clean(text).trim() }
+      if (fields) {
+        section.originalText = section.text
+        section.text = [section.text, fields].filter(Boolean).join('\n')
+      }
+      sections.push(section)
     }
     const outline = await pdfOutline(pdf)
     async function render(index, canvas) {

@@ -12,9 +12,9 @@ Compare the same short story, *River Bell*, narrated offline at 1×. These are c
 
 **[Reuben · UK · 24.67 s](https://github.com/jmariasanchez/max-reader/releases/download/v0.1.0/reuben.m4a)** · **[Zoey · US · 24.35 s](https://github.com/jmariasanchez/max-reader/releases/download/v0.1.0/zoey.m4a)** · [Download the matching EPUB](https://github.com/jmariasanchez/max-reader/releases/download/v0.1.0/river-bell.epub)
 
-| Read in dark mode | Preview voices and check offline models |
+| Read in dark mode | Choose a reading voice |
 | :--- | :--- |
-| ![Dark reader with a highlighted passage](docs/screenshots/dark.png) | ![Reuben and Zoey with voice and scan verification controls](docs/screenshots/voices.png) |
+| ![Dark reader with a highlighted passage](docs/screenshots/dark.png) | ![Reuben and Zoey with voice preview controls](docs/screenshots/voices.png) |
 | **Search or jump to a chapter** | **Save a book or a chapter range** |
 | ![Search field and three chapters of The Night Ferry](docs/screenshots/contents.png) | ![Audiobook export set to chapters 1 through 3](docs/screenshots/audiobook.png) |
 
@@ -47,15 +47,15 @@ The SDK paths help when a Nix wrapper hides Apple's `libiconv`. The build remaps
 
 ## Read and listen
 
-- Drop one book, use **Add book** (⌘O), or choose Max Reader from Finder's Open With. Files stay in place. Reopen the app to pick up at the last saved passage.
+- Drop one book, use **Open book** (⌘O), or choose Max Reader from Finder's Open With. Files stay in place. Reopen the app to pick up at the last saved passage.
 - Click a passage or its position on the progress bar. Press **Play** (⌘Return or Space outside a text field). The highlight follows passages, not individual words. Narration continues across sections. Esc closes a panel or stops playback.
-- Use ⌘[ and ⌘] for passages. Use the arrows above playback to turn a page or chapter, or type its number and press Return. Page turns and narration skip blank sections and individual failed scans. Enter a page number to inspect or retry it. ⌘F finds the next matching passage within the current section. ⌘B toggles a bookmark. The sidebar lists saved positions for the current book.
+- Use ⌘[ and ⌘] for passages. Use **Previous** and **Next** beside Play (⇧← and ⇧→) to turn a page or chapter without scrolling, or type its number and press Return. Page turns and narration skip blank sections and individual failed scans. Enter a page number to inspect or retry it. ⌘F finds the next matching passage within the current section. ⌘B toggles a bookmark. The sidebar lists saved positions for the current book.
 - **Library** (⌘L) searches your library by title or path. Pin favorites, locate a moved file without losing bookmarks, or confirm **Forget** to remove its metadata only. The sidebar shows the eight most recent entries.
 - Choose a voice with the waveform button. The play buttons beside speakers audition the same line, pausing narration without moving your place. The lower + and − change speed from 0.5× to 2.5×. Click the rate to reset it. Changing voice or speed restarts the current passage. The timer cycles 15, 30, 60 minutes and off. Time left estimates the current page or chapter from the start of the highlighted passage at 155 words/minute adjusted for speed.
 - **Export audiobook** (⌘E) goes straight to saving the whole book as one compact M4A. For a chapter, page, custom range or uncompressed WAV of the current section, open **Developer mode** (⌘U).
 - Both exports use the selected voice and speed and require a new filename. If the selected open voice is missing and downloads are allowed, choose **Download & export** or cancel before the transfer starts. Keep the source available. You can continue reading, switch books or cancel in the progress strip. Empty sections are skipped. An unreadable section stops the audiobook without publishing a partial file.
 - While playing or paused, the app accepts macOS media play, pause, toggle, previous and next commands when routed to it. It publishes only the generic title “Max Reader” and playback rate. Routing depends on macOS and other players.
-- Switch light/dark themes with the sun or moon. ⌘+ and ⌘− resize text. Collapse the sidebar for extra space on small windows.
+- The sidebar starts closed. Open it with the top-left button to see recent books and bookmarks. Use **Aa** for text size (⌘+ and ⌘−) and the sun or moon for light and dark themes.
 
 ### Finding your place
 
@@ -96,7 +96,7 @@ MAX_READER_MODEL_DIR="/path/to/checkpoint" target/release/max-reader
 A document worker keeps one open book and coalesces superseded requests. EPUB reading indexes the ZIP directory and spine, then inflates the requested HTML item. PDFKit extracts a page at a time. The transcript, contents, search results, library cards and bookmarks build visible rows on demand. Short speech requests (at most 180 UTF-8 bytes) feed a bounded audio queue. Seeking cancels stale audio. The CLI streams extraction by section.
 
 - This is a reflowed text reader, not a facsimile viewer. No DRM bypass, EPUB scripting, web content, page images in the transcript or reconstruction of complex tables. EPUB chapters must be UTF-8 HTML/XHTML, at most 32 MiB each, with bounded markup depth and complexity. A section is limited to 500,000 passages. Chapters correspond to readable linear spine items, not every TOC fragment.
-- Locked PDFs must be unlocked separately. Pages with any text layer bypass OCR. See [scan handling and model selection](docs/ocr.md). A damaged chapter or unavailable scan engine can stop narration. Try again or navigate to another section.
+- Locked PDFs must be unlocked separately. The reader includes visible text and choice fields, excluding passwords and hidden fields. Pages with readable text or a completely white image bypass OCR. See [scan handling and model selection](docs/ocr.md). A damaged chapter or unavailable scan engine can stop narration. Try again or navigate to another section.
 - On the development Mac, the signed executable streamed a generated 1,250-chapter, 107,719,146-byte EPUB and a 2,000-page PDF with two scanned pages to completion. `/usr/bin/time -l` measured 14,467,072 and 139,264,000 bytes of peak RSS respectively for `--offline extract`. These are fixture measurements, not memory guarantees for arbitrary files or the GUI. The [verification notes](docs/verification.md) describe the fixtures and remaining test gaps.
 
 ## Command line

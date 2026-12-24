@@ -75,6 +75,7 @@ const section = () => book.sections[here().section]
 const media = navigator.mediaSession
 function save() {
   meta.updated = Date.now()
+  meta.location = `${book.render ? 'Page' : 'Chapter'} ${view + 1} of ${starts.length}`
   run(() => put('books', meta.id, meta))
 }
 function preferences() {
@@ -102,10 +103,11 @@ on('close', () => drawer.close())
 drawer.addEventListener('click', e => { if (e.clientX < drawer.getBoundingClientRect().left) drawer.close() })
 
 // A single passage coordinate space drives seeking, speech, search and history.
-function layout(doc, scans) {
+function layout(doc, scans, legacy = false) {
   const rows = [], offsets = []
-  doc.sections.forEach(({ text }, section) => {
+  doc.sections.forEach(({ text, originalText }, section) => {
     offsets.push(rows.length)
+    if (legacy && originalText != null) text = originalText
     const paragraphs = (scans[section] || text).split(/\n+/)
     paragraphs.forEach((line, paragraph) => {
       if (!line.trim()) return
@@ -114,7 +116,15 @@ function layout(doc, scans) {
     if (rows.length === offsets[section]) rows.push({ text: '', section, paragraph: 0 })
   })
   if (!rows.length) throw Error('No readable sections.')
-  return { rows, offsets, search: core.index(rows.map(row => row.text)) }
+  return { rows, offsets, search: legacy ? null : core.index(rows.map(row => row.text)) }
+}
+function remapPositions(record, rows, offsets, built) {
+  const remap = id => {
+    const s = rows[id].section
+    return Math.min(built.offsets[s] + id - offsets[s], (built.offsets[s + 1] ?? built.rows.length) - 1)
+  }
+  return { ...record, position: remap(record.position), bookmarks: [...new Set(record.bookmarks.map(remap))],
+    history: [...new Set(record.history.map(remap))] }
 }
 async function openBook(file, id) {
   if (loading || savingScans) return
@@ -139,8 +149,16 @@ async function openBook(file, id) {
       id = 'sample'
     }
     const previous = await get('books', id).catch(e => { message(e.message, true) })
-    const record = previous || { id, title: doc.title, bookmarks: [], history: [], position: 0, scans: {} }
+    let record = previous || { id, title: doc.title, bookmarks: [], history: [], position: 0, scans: {} }
     const built = layout(doc, record.scans)
+    // Saved passage numbers and audio cues predate form-field extraction.
+    if (!record.includesFields && doc.sections.some(s => s.originalText != null)) {
+      if (previous) {
+        const old = layout(doc, record.scans, true)
+        record = remapPositions(record, old.rows, old.offsets, built)
+      }
+      record.includesFields = true
+    }
     if (file && !previous) await put('files', id, file)
     stop()
     if (book?.close) await book.close()
@@ -157,12 +175,13 @@ async function openBook(file, id) {
     $('ferry').hidden = book !== sample
     $('ferry').style.display = book === sample ? '' : 'none'
     $('query').value = ''
-    $('scans').hidden = $('fallback').hidden = !book.render
+    $('scans').hidden = $('scanTools').hidden = $('fallback').hidden = !book.render
     $('original').disabled = !book.render
     $('batchScan').hidden = !book.render || starts.length < 2
-    const initial = previous ? meta.position : readable(0, 1) ?? 0
+    const saved = core.position(meta.position, entries.length)
+    const initial = readable(saved, 1) ?? readable(saved, -1) ?? saved
     show(initial, false)
-    if (!previous && view > 0) skipped(0)
+    if (view > entries[saved].section) skipped(entries[saved].section)
     save()
     await put('settings', 'last', id)
   } catch (error) {
@@ -175,16 +194,18 @@ async function openBook(file, id) {
   }
 }
 async function renderPage() {
-  if (!book.render) return
-  const canvas = document.createElement('canvas')
-  const capture = pageImage = { canvas, ready: book.render(view, canvas) }
-  canvas.setAttribute('aria-label', section().label)
+  if (!pageImage) {
+    const canvas = document.createElement('canvas')
+    canvas.setAttribute('aria-label', section().label)
+    pageImage = { canvas, ready: book.render(view, canvas) }
+  }
+  const capture = pageImage
   try { await capture.ready } catch (error) {
     if (capture !== pageImage) return
     pageImage = null
     throw error
   }
-  if (capture === pageImage) $('facsimile').replaceChildren(canvas)
+  if (capture === pageImage) return capture.canvas
 }
 function renderSection() {
   view = here().section
@@ -196,6 +217,8 @@ function renderSection() {
   $('unit').textContent = unit
   $('back').title = `Previous ${unit.toLowerCase()} (Shift + Left)`
   $('forward').title = `Next ${unit.toLowerCase()} (Shift + Right)`
+  $('back').setAttribute('aria-label', `Previous ${unit.toLowerCase()}`)
+  $('forward').setAttribute('aria-label', `Next ${unit.toLowerCase()}`)
   $('back').disabled = adjacent(-1) == null
   $('forward').disabled = adjacent(1) == null
   $('pages').replaceChildren()
@@ -216,9 +239,9 @@ function renderSection() {
   }
   skippedPage = null
   $('scan').hidden = !!here().text
-  $('scanNote').textContent = `No readable text on this ${unit.toLowerCase()}.`
-  $('scanNow').hidden = !book.render
-  $('scanNow').textContent = 'Read scan'
+  $('scanNote').textContent = `No text to read on this ${unit.toLowerCase()}.`
+  $('scanActions').hidden = !book.render
+  $('quickScan').textContent = 'Scan page'
   if (!$('batchScan').hidden) {
     const first = Math.min(view + 1, starts.length - 1)
     $('batchFrom').max = starts.length - 1
@@ -228,8 +251,7 @@ function renderSection() {
     $('batchTo').value = first + 1
   }
   resetConsent()
-  $('original').textContent = 'Show PDF page'
-  if (!$('scan').hidden && book.render) run(renderPage)
+  $('original').textContent = 'View original'
   window.scrollTo(0, 0)
 }
 function show(request, remember = true) {
@@ -249,7 +271,11 @@ function show(request, remember = true) {
   active.parentNode.classList.add('current')
   active.setAttribute('aria-current', 'true')
   const rect = active.getBoundingClientRect()
-  if (here().text && (rect.top < 85 || rect.bottom > $('player').getBoundingClientRect().top - 20)) active.scrollIntoView({ block: 'center' })
+  const top = document.querySelector('header').getBoundingClientRect().bottom + 12
+  const bottom = $('player').getBoundingClientRect().top - 16
+  if (here().text && (rect.top < top || rect.bottom > bottom)) {
+    window.scrollBy(0, rect.top - top - Math.max(0, (bottom - top - rect.height) / 2))
+  }
   $('bookmark').setAttribute('aria-pressed', String(meta.bookmarks.includes(pos)))
   $('seek').max = entries.length - 1
   $('seek').value = pos
@@ -288,16 +314,16 @@ function readable(pos, direction) {
 function adjacent(direction) {
   const pos = readable(direction > 0 ? starts[view + 1] : starts[view] - 1, direction)
   if (pos != null) return entries[pos].section
-  // A scan-only document still needs a way to browse its images.
+  // A scan-only document still needs a way to select a page to scan.
   if (!here().text && starts[view + direction] != null) return view + direction
 }
 function skipped(page) {
+  if (!book.render) return
   skippedPage = page
   $('scan').hidden = false
-  const unit = book.render ? 'page' : 'chapter'
   const count = Math.abs(view - page)
-  $('scanNote').textContent = count === 1 ? `Skipped ${unit} ${page + 1} without text.` : `Skipped ${count} ${unit}s without text.`
-  $('scanNow').textContent = 'Review scan'
+  $('scanNote').textContent = count === 1 ? 'Skipped one page.' : `Skipped ${count} pages.`
+  $('quickScan').textContent = `Scan page ${page + 1}`
 }
 function turn(direction) {
   const target = adjacent(direction)
@@ -320,7 +346,11 @@ on('prev', () => step(false))
 on('next', () => step(true))
 on('back', () => turn(-1))
 on('forward', () => turn(1))
-on('seek', () => seek(Number($('seek').value)), 'input')
+on('seek', () => {
+  const pos = $('seek').valueAsNumber
+  const direction = pos >= meta.position ? 1 : -1
+  return seek(readable(pos, direction) ?? readable(pos, -direction) ?? pos)
+}, 'input')
 on('pages', e => {
   if (e.target.dataset.index && getSelection().isCollapsed) return seek(Number(e.target.dataset.index))
 })
@@ -334,6 +364,10 @@ on('bookmark', () => {
 function contents(tab) {
   const list = $('chapters')
   list.replaceChildren()
+  $('jump').hidden = tab !== 'toc' || starts.length < 2
+  $('jump').querySelector('label').textContent = book.render ? 'Go to page' : 'Go to chapter'
+  $('destination').max = starts.length
+  $('destination').value = view + 1
   for (const id of ['toc', 'saved', 'recent']) $(id).setAttribute('aria-pressed', String(tab === id))
   if (tab === 'toc') {
     if (book.outline?.length) {
@@ -352,6 +386,10 @@ function passageRow(list, id) {
   if (entry) row(list, entry.text.slice(0, 140) || 'Scan', book.sections[entry.section].label, () => seek(id), id === meta.position)
 }
 on('chapter', () => { contents('toc'); panel('contents', 'In this book') })
+$('jump').addEventListener('submit', e => {
+  e.preventDefault()
+  run(() => seek(starts[$('destination').valueAsNumber - 1]))
+})
 for (const tab of ['toc','saved','recent']) on(tab, () => contents(tab))
 function search() {
   const list = $('results')
@@ -368,11 +406,20 @@ on('library', async () => {
   const books = await all('books')
   $('books').replaceChildren()
   for (const item of books.sort((a, b) => b.updated - a.updated)) {
-    row($('books'), item.title, 'Passage ' + (item.position + 1), async () => openBook(await get('files', item.id), item.id), meta.id === item.id)
+    row($('books'), item.title, item.location, async () => openBook(await get('files', item.id), item.id), meta.id === item.id)
   }
   panel('library', 'Library')
 })
-on('open', () => $('file').click())
+for (const id of ['open', 'addBook']) on(id, () => $('file').click())
+window.addEventListener('dragover', e => {
+  if (e.dataTransfer.types.includes('Files')) e.preventDefault()
+})
+window.addEventListener('drop', e => {
+  const file = e.dataTransfer.files[0]
+  if (!file) return
+  e.preventDefault()
+  if (!drawer.open) run(() => openBook(file))
+})
 on('file', () => {
   const file = $('file').files[0]
   $('file').value = ''
@@ -386,7 +433,7 @@ function selection() {
   return { model: selected(), lang: $('language').value, quant: $('quant').value,
     voice: $('speaker').value, consent: $('consent').checked, local: [...$('weights').files], offline }
 }
-const textRevision = () => 'layout1:' + (meta.scanRevision || 'original')
+const textRevision = () => (meta.includesFields ? 'fields:' : 'layout1:') + (meta.scanRevision || 'original')
 function voiceKey({ model, quant, lang, voice }) {
   return JSON.stringify([meta.id, textRevision(), model.repo, model.revision, model.runtime.version, quant, lang, voice])
 }
@@ -461,6 +508,8 @@ for (const id of ['model','speaker','language','quant','consent','weights']) on(
 }, 'change')
 function settingsPanel(section) {
   resetConsent()
+  $('privacy').before($('scans'))
+  $('scanEngine').hidden = true
   for (const details of $('settingsPanel').querySelectorAll('details')) details.open = details.id === section
   $('developer').open = section === 'models' || section === 'storage'
   panel('settings', 'Reading settings')
@@ -470,13 +519,23 @@ function settingsPanel(section) {
 on('voice', () => mode === 'follow' ? stop() : panel('voice', 'Narrator'))
 on('locked', () => settingsPanel('storage'))
 on('options', () => settingsPanel())
-on('scanNow', () => {
+function selectScanPage() {
   if (skippedPage != null) {
     stop()
     seek(starts[skippedPage])
   }
-  return settingsPanel('scans')
-})
+}
+function scanTools() {
+  resetConsent()
+  $('scanDeveloperPanel').prepend($('scans'))
+  $('scans').open = true
+  $('scanEngine').hidden = false
+  $('fallback').open = false
+  panel('scanDeveloper', 'Developer mode: scans')
+}
+on('quickScan', () => { selectScanPage(); return scan('quick') })
+on('scanNow', () => { selectScanPage(); scanTools() })
+on('scanTools', scanTools)
 async function recentUsage() {
   try {
     const { bytes, count } = await recent.stats()
@@ -605,8 +664,8 @@ function audioControls() {
   const busy = mode === 'book'
   const conflict = pendingBook && (pendingBook.revision !== textRevision() || pendingBook.key !== voiceKey(selection()))
   $('draftInfo').hidden = $('discardDraft').hidden = busy || !pendingBook
-  if (pendingBook) $('draftInfo').textContent = `${pendingBook.label} · ${number(pendingBook.count)} passages saved (${(pendingBook.samples / 24000).toFixed(1)} s).` +
-    (conflict ? pendingBook.revision !== textRevision() ? ' Text changed. Discard to start over.' : ' Select the original voice and model to resume.' : '')
+  if (pendingBook) $('draftInfo').textContent = `${pendingBook.label.split(' · ')[0]} · ${number(pendingBook.count)} passages saved.` +
+    (conflict ? pendingBook.revision !== textRevision() ? ' Text changed. Discard to start over.' : ' Choose the original voice settings to resume.' : '')
   $('cancelBook').hidden = !busy
   $('exportProgress').hidden = !busy
   $('bookWav').hidden = busy || (!pendingBook && !!timing && timing.key === voiceKey(selection()))
@@ -631,8 +690,8 @@ function displayAudio(file, track) {
   if (file) {
     link.download = `${book.title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 120)}.wav`
     audio.src = link.href = URL.createObjectURL(file)
-    $('audioInfo').textContent = `Saved ${new Date(file.lastModified).toLocaleString()} · ${number(file.size)} bytes.` +
-      (timing ? ` ${timing.label}.` : '') + ($('followBook').hidden ? ' Export again to synchronize with this text.' : '')
+    $('audioInfo').textContent = `Saved ${new Date(file.lastModified).toLocaleDateString()}.` +
+      (timing ? ` Narrated by ${timing.label.split(' · ')[0]}.` : '') + ($('followBook').hidden ? ' Export again to synchronize with this text.' : '')
     $('opusInfo').textContent = !timing ? '' : window.AudioEncoder ? 'Opus includes chapter markers.' : 'Opus encoding unavailable in this browser.'
   }
   audioControls()
@@ -795,7 +854,7 @@ async function start(kind) {
       message('Selected voice verified and saved.', false, 2500)
     } else if (kind === 'book') {
       const passages = bookPassages(entries, config.lang, true)
-      const label = `${config.voice} · ${config.model.repo.split('/')[1]} · ${config.quant.toUpperCase()} · ${config.lang}`
+      const label = config.voice
       const file = await saveAudio(meta.id, audioCopy, engine, passages, signal, ({ section, position, assembled }) => {
         if (signal.aborted) return
         $('exportProgress').value = assembled || (position + 1) / entries.length
@@ -864,8 +923,17 @@ on('play', toggle)
 for (const [id, kind] of [['preview','preview'],['save','save'],['wav','passage'],['chapterWav','section'],['bookWav','book']]) on(id, () => start(kind))
 on('original', async () => {
   drawer.close()
-  if (!pageImage) await renderPage()
-  $('facsimile').scrollIntoView({ block: 'center' })
+  const preview = $('facsimile')
+  if (preview.childElementCount) {
+    preview.replaceChildren()
+    $('original').textContent = 'View original'
+    return
+  }
+  const canvas = await renderPage()
+  if (!canvas) return
+  preview.replaceChildren(canvas)
+  $('original').textContent = 'Hide original'
+  preview.scrollIntoView({ block: 'start' })
 })
 let fullFiles, fullRevision = 0
 async function selectFallback(reset) {
@@ -903,7 +971,7 @@ function resetConsent() {
   $('batchConsent').checked = false
   $('batchConsent').disabled = scanning
   $('recognizeBatch').disabled = true
-  $('scanPage').disabled = $('recognize').disabled = scanning || !book?.render
+  $('quickScan').disabled = $('scanPage').disabled = $('recognize').disabled = scanning || !book?.render
 }
 for (const id of ['batchFrom', 'batchTo']) on(id, resetConsent, 'input')
 on('batchConsent', () => { $('recognizeBatch').disabled = !$('batchConsent').checked }, 'change')
@@ -918,8 +986,8 @@ on('recognizeBatch', () => scan('range'))
 
 async function scan(kind) {
   if (loading || scanning || !book.render) return
-  if (kind !== 'tesseract' && $('fullConsent').checked && !fullFiles) {
-    throw Error('Verify the four Indra OCR files or turn off fallback first.')
+  if (!['tesseract', 'quick'].includes(kind) && $('fullConsent').checked && !fullFiles) {
+    throw Error('Verify the four Indra OCR files or turn off local recovery first.')
   }
   const doc = book, batch = kind === 'range'
   const from = batch ? $('batchFrom').valueAsNumber : view + 1
@@ -936,7 +1004,7 @@ async function scan(kind) {
   resetConsent()
   const controller = job = new AbortController()
   const { signal } = controller
-  const report = text => { if (!signal.aborted && job === controller) message(text) }
+  const report = text => { if (!signal.aborted && job === controller) message(kind === 'quick' ? 'Reading this page…' : text) }
   const changes = {}
   let fallbackPages = 0, recovered = 0
   const fallback = count => { fallbackPages++; recovered += count }
@@ -944,16 +1012,13 @@ async function scan(kind) {
   let page
   try {
     $('cancelBatch').hidden = kind === 'tesseract'
-    if (!batch) {
-      if (!pageImage) await renderPage()
-      signal.throwIfAborted()
-      await pageImage.ready
-      signal.throwIfAborted()
-    }
+    if (kind === 'quick') report()
+    const canvas = batch ? document.createElement('canvas') : await renderPage()
+    signal.throwIfAborted()
+    if (!canvas) return
     if (kind !== 'tesseract') {
       const { recognizeTiny, releaseTiny } = await import('./tiny.js')
       signal.throwIfAborted()
-      const canvas = batch ? document.createElement('canvas') : pageImage.canvas
       let complete = false
       try {
         for (let n = from; n <= to; n++) {
@@ -976,7 +1041,7 @@ async function scan(kind) {
     } else {
       const { recognize } = await import('./ocr.js')
       signal.throwIfAborted()
-      const text = await recognize(pageImage.canvas, report, offline)
+      const text = await recognize(canvas, report, offline)
       if (!text.trim()) throw Error('No readable English text detected.')
       changes[view] = text
     }
@@ -987,11 +1052,12 @@ async function scan(kind) {
     $('cancelBatch').hidden = true
     job = null
     savingScans = true
-    message('Saving OCR text…')
+    message('Saving text…')
     await saveScans({ ...meta.scans, ...changes })
     const total = to - from + 1
     const summary = `OCR saved for ${count} of ${total} pages.` + (count < total ? ' Blank results left unchanged.' : '')
-    message((batch ? summary : 'OCR text saved on this device.') + note(), false, 4500)
+    if (kind === 'quick') message('Page ready to read.', false, 1800)
+    else message((batch ? summary : 'OCR text saved on this device.') + note(), false, 4500)
   } catch (error) {
     if (signal.aborted || doc !== book) return
     const detail = error?.message || 'Could not scan this PDF.'
@@ -1006,12 +1072,7 @@ async function scan(kind) {
 
 async function saveScans(scans) {
   const built = layout(book, scans)
-  const remap = id => {
-    const s = entries[id].section
-    return Math.min(built.offsets[s] + id - starts[s], (built.offsets[s + 1] ?? built.rows.length) - 1)
-  }
-  const record = { ...meta, scans, scanRevision: crypto.randomUUID(), updated: Date.now(), position: remap(meta.position),
-    bookmarks: [...new Set(meta.bookmarks.map(remap))], history: [...new Set(meta.history.map(remap))] }
+  const record = { ...remapPositions(meta, entries, starts, built), scans, scanRevision: crypto.randomUUID(), updated: Date.now() }
   await put('books', record.id, record)
   replay.clear()
   resetBookAudio()
@@ -1032,6 +1093,7 @@ if (media) {
 }
 window.addEventListener('keydown', e => {
   if (drawer.open || loading || !meta || e.altKey) return
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); $('open').click(); return }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); $('search').click(); return }
   if (e.metaKey || e.ctrlKey || e.target.matches('input,select,textarea')) return
   const id = { ArrowLeft:e.shiftKey ? 'back' : 'prev', ArrowRight:e.shiftKey ? 'forward' : 'next', b:'bookmark', B:'bookmark', ' ':'play' }[e.key]

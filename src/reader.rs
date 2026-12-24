@@ -22,6 +22,7 @@ pub enum Panel {
     Find,
     Shelf,
     Contents,
+    Settings,
     Audiobook,
 }
 
@@ -218,7 +219,7 @@ impl Reader {
     }
     pub fn dialog(&mut self, tx: &mut Tx) {
         let options = FileDialogOptions {
-            title: "Add book".into(),
+            title: "Open book".into(),
             ..Default::default()
         }
         .filter("Books", TYPES);
@@ -259,7 +260,7 @@ impl Reader {
                 self.status = if self.direction.is_some() {
                     format!("Checking {} {}…", self.page.unit().to_lowercase(), page + 1)
                 } else {
-                    "Opening book and checking for text…".into()
+                    "Opening book…".into()
                 };
             }
             Err(e) => {
@@ -594,6 +595,19 @@ impl Reader {
             Key::Command('q' | 'w') => tx.quit(),
             Key::Command('[') => self.step(false),
             Key::Command(']') => self.step(true),
+            Key::Left | Key::Right
+                if self.panel == Panel::Reading
+                    && ev.mods.shift
+                    && !ev.mods.cmd
+                    && !ev.mods.alt
+                    && !ev.mods.ctrl =>
+            {
+                self.turn(if ev.key == Key::Left {
+                    Direction::Backward
+                } else {
+                    Direction::Forward
+                });
+            }
             Key::Command('+' | '=') => self.text_size(2),
             Key::Command('-') => self.text_size(-2),
             Key::Enter if ev.mods.cmd => self.toggle(),

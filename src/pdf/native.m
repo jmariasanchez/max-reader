@@ -19,11 +19,46 @@ void reader_close(void *ptr) {
     @autoreleasepool { (void)CFBridgingRelease(ptr); }
 }
 
+static NSString *page_text(PDFPage *page) {
+    NSMutableString *text = [NSMutableString stringWithString:page.string ?: @""];
+    NSMutableSet<NSString *> *seen = nil;
+    CGRect crop = [page boundsForBox:kPDFDisplayBoxCropBox];
+    for (PDFAnnotation *field in page.annotations) {
+        @try {
+            if (![[field valueForAnnotationKey:PDFAnnotationKeySubtype] isEqual:PDFAnnotationSubtypeWidget] ||
+                !field.shouldDisplay || CGRectIsEmpty(CGRectIntersection(crop, field.bounds))) continue;
+            // Hidden and NoView suppress screen display even when Print is set.
+            NSUInteger flags = [[field valueForAnnotationKey:PDFAnnotationKeyFlags] unsignedIntegerValue];
+            if ((flags & (2 | 32)) || field.isPasswordField) continue;
+            BOOL choice = [field.widgetFieldType isEqual:PDFAnnotationWidgetSubtypeChoice];
+            if (!choice && ![field.widgetFieldType isEqual:PDFAnnotationWidgetSubtypeText]) continue;
+            NSString *value = field.widgetStringValue;
+            if (choice && value) {
+                NSUInteger index = [field.values indexOfObject:value];
+                if (field.values && index < field.choices.count) value = field.choices[index];
+            }
+            value = [value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            if (!value.length) continue;
+            if (!seen) {
+                seen = [NSMutableSet set];
+                for (NSString *line in [text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+                    [seen addObject:[line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]];
+                }
+            }
+            if ([seen containsObject:value]) continue;
+            [seen addObject:value];
+            if (text.length) [text appendString:@"\n"];
+            [text appendString:value];
+        } @catch (NSException *e) { continue; }
+    }
+    return text;
+}
+
 char *reader_text(void *ptr, size_t index) {
     @autoreleasepool {
         @try {
             PDFPage *page = [(__bridge PDFDocument *)ptr pageAtIndex:index];
-            return page ? strdup(page.string.UTF8String ?: "") : NULL;
+            return page ? strdup(page_text(page).UTF8String ?: "") : NULL;
         } @catch (NSException *e) { return NULL; }
     }
 }

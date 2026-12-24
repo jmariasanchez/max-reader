@@ -15,16 +15,15 @@
   <!-- icons -->
   <header>
     <div class="cluster">
-      <img class="mark" src="/mark.svg" width="27" height="29" alt="Max Reader">
-      <button id="library" title="Library"><i data-icon="library"></i><span>Library</span></button>
-      <button id="open" title="Add book (PDF or EPUB)"><i data-icon="plus"></i><span>Add book</span></button>
+      <button id="library" title="Library" aria-label="Library"><img src="/mark.svg" width="28" height="28" alt="Max Reader"><i data-icon="library"></i><span>Library</span></button>
+      <button id="open" title="Open a PDF or EPUB"><i data-icon="plus"></i>Open book</button>
     </div>
     <div class="cluster">
       <button id="locked" title="Offline lock" hidden><i data-icon="cloud-off"></i></button>
       <button id="search" title="Search book (Ctrl or ⌘ F)"><i data-icon="search"></i></button>
       <button id="bookmark" title="Bookmark passage (B)" aria-pressed="false"><i data-icon="bookmark"></i></button>
-      <button id="options" title="Reading settings"><i data-icon="settings-2"></i></button>
-      <button id="export" title="Export audiobook" aria-label="Export audiobook"><i data-icon="download"></i><span>Export<span> audiobook</span></span></button>
+      <button id="export" title="Export audiobook" aria-label="Export audiobook"><i data-icon="download"></i><span>Export audiobook</span></button>
+      <button id="options" title="Reading settings" aria-label="Reading settings">Aa</button>
     </div>
     <input id="file" type="file" accept=".pdf,.epub" hidden>
   </header>
@@ -34,25 +33,31 @@
       <h1 id="title">The Night Ferry</h1>
       <div id="label"></div>
     </div>
-    <div id="scan" hidden><span id="scanNote"></span><button id="scanNow" hidden>Read scan</button></div>
     <article id="pages" aria-label="Reading text"></article>
+    <div id="scan" hidden>
+      <span id="scanNote"></span>
+      <div id="scanActions" class="cluster">
+        <button id="quickScan">Scan page</button>
+        <button id="scanNow" title="Read scan options (Developer mode)"><span class="srOnly">Read scan options (Developer mode)</span><i data-icon="code-xml"></i></button>
+      </div>
+    </div>
     <div id="facsimile"></div>
   </main>
   <footer>
     <button id="cancelBatch" hidden>Cancel scan</button>
     <output id="notice" hidden></output>
     <div id="player" role="group" aria-label="Narration">
-      <div class="range"><input aria-label="Passage in book" id="seek" type="range" min="0" max="1" value="0"></div>
-      <nav aria-label="Book navigation">
-        <button id="back"><i data-icon="chevron-left"></i></button>
-        <button id="chapter" title="Contents and bookmarks"><span id="unit"></span><span id="sectionNumber"></span><i data-icon="chevron-down"></i></button>
-        <button id="forward"><i data-icon="chevron-right"></i></button>
-      </nav>
-      <div class="cluster transport">
+      <div class="range">
         <button id="prev" title="Previous passage (Left arrow)"><i data-icon="skip-back"></i></button>
-        <button id="play" title="Play (Space)" disabled><i data-icon="play"></i></button>
+        <input aria-label="Passage in book" id="seek" type="range" min="0" max="1" value="0">
         <button id="next" title="Next passage (Right arrow)"><i data-icon="skip-forward"></i></button>
       </div>
+      <button id="chapter" title="Contents and bookmarks"><i data-icon="list"></i><span id="unit"></span><span id="sectionNumber" aria-live="polite"></span><i data-icon="chevron-down"></i></button>
+      <nav aria-label="Book navigation">
+        <button id="back"><i data-icon="chevron-left"></i><span>Previous</span></button>
+        <button id="play" title="Play (Space)" disabled><i data-icon="play"></i></button>
+        <button id="forward"><span>Next</span><i data-icon="chevron-right"></i></button>
+      </nav>
       <div class="cluster end">
         <button id="voice" title="Narrator"><i data-icon="audio-lines"></i><span id="voiceName">Reuben</span></button>
         <button id="speed" title="Playback speed">1×</button>
@@ -62,8 +67,15 @@
   <dialog id="drawer" aria-labelledby="panelTitle">
     <div class="dialogTop"><h2 id="panelTitle"></h2><button id="close" title="Close"><i data-icon="x"></i></button></div>
     <div class="panels">
-      <section id="libraryPanel" hidden><div id="books"></div><p>Books and reading positions stay in this browser.</p></section>
-      <section id="contentsPanel" hidden><div class="tabs"><button id="toc">Contents</button><button id="saved">Bookmarks</button><button id="recent">History</button></div><div id="chapters"></div></section>
+      <section id="libraryPanel" hidden>
+        <button id="addBook" class="action"><i data-icon="plus"></i>Open PDF or EPUB</button>
+        <div id="books"></div><p>Books and reading positions stay in this browser.</p>
+      </section>
+      <section id="contentsPanel" hidden>
+        <div class="tabs"><button id="toc">Contents</button><button id="saved">Bookmarks</button><button id="recent">History</button></div>
+        <form id="jump"><label for="destination">Go to page</label><input id="destination" type="number" inputmode="numeric" min="1" required><button class="action">Go</button></form>
+        <div id="chapters"></div>
+      </section>
       <section id="searchPanel" hidden><input id="query" type="search" placeholder="Find in this book" aria-label="Search text"><div id="results"></div></section>
       <section id="speedPanel" hidden><label for="rate">Speed <output id="multiple"></output></label><input id="rate" type="range" min="0.5" max="2.5" step="0.1" value="1"><button id="normal" class="action">Reset to 1×</button></section>
       <section id="voicePanel" hidden>
@@ -75,17 +87,20 @@
         <label for="theme">Theme</label><select id="theme"><option value="light">Paper</option><option value="dark">Night</option><option value="system">System</option></select>
         <label for="font">Typeface</label><select id="font"><option value="serif">Source Serif</option><option value="sans">Inter</option></select>
         <details id="scans"><summary>Scanned pages</summary>
-          <p>Read printed text on this device. The first scan downloads <!-- tiny-size -->. Your PDF stays unchanged.</p>
-          <button id="scanPage" class="action">Scan this PDF page</button><button id="original" class="action">Show PDF page</button>
-          <button id="recognize" class="action">Scan with Tesseract (English, 6 MB)</button>
+          <p>Turn printed text into words you can listen to. Your PDF stays on this device and won’t change.</p>
+          <button id="scanPage" class="action">Scan this PDF page</button><button id="original" class="action">View original</button>
+          <div id="scanEngine" hidden>
+            <p>Default: Indra Tiny (<!-- tiny-size -->). For English, you can try a different engine on this page.</p>
+            <button id="recognize" class="action">Use Tesseract instead (English)</button>
+          </div>
           <div id="batchScan" hidden>
             <strong>Scan multiple pages</strong>
-            <p>Scans both end pages and everything between them (printed Latin script only). Blank results leave existing text unchanged.</p>
+            <p>Scans the whole range (printed Latin script only). Empty results won’t replace text.</p>
             <div class="pair">
               <div><label for="batchFrom">First page</label><input id="batchFrom" type="number" inputmode="numeric" min="1" required></div>
               <div><label for="batchTo">Last page <output id="batchTotal"></output></label><input id="batchTo" type="number" inputmode="numeric" min="2" required></div>
             </div>
-            <label class="check"><input type="checkbox" id="batchConsent" autocomplete="off"> Replace existing reader text and saved OCR in this range.</label>
+            <label class="check"><input type="checkbox" id="batchConsent" autocomplete="off"> Replace the text and saved scans on these pages.</label>
             <button id="recognizeBatch" class="action" disabled>Scan page range</button>
           </div>
         </details>
@@ -95,8 +110,9 @@
           <p>Vercel serves the reader and optional OCR files. Hugging Face serves public voices and models when requested. Those services receive network information such as your IP address and the requested file, not the text you read. Gated checkpoints are local imports only.</p>
           <p>Use Offline cache to remove saved voices. To remove your entire local library and settings, clear this site’s data in your browser. Keep your original files separately.</p>
         </details>
-        <details><summary>Keyboard shortcuts</summary><p>Space: play or pause<br>← / →: move by passage<br>Shift + ← / →: change page or chapter<br>B: toggle bookmark<br>Ctrl or ⌘ F: search<br>Escape: close panel or stop</p></details>
-        <details id="developer"><summary id="fallbackToggle">Developer mode</summary>
+        <details><summary>Keyboard shortcuts</summary><p>Space: play or pause<br>← / →: move by passage<br>Shift + ← / →: change page or chapter<br>B: toggle bookmark<br>Ctrl or ⌘ O: open book<br>Ctrl or ⌘ F: search<br>Escape: close panel or stop</p></details>
+        <details id="developer"><summary>Developer mode</summary>
+          <button class="action" id="scanTools" hidden>Scan tools</button>
           <p id="backend"></p>
           <details id="models"><summary>Model &amp; language</summary>
             <label for="model">Phonon checkpoint</label><select id="model"></select>
@@ -124,15 +140,17 @@
             <p>WAV, up to 20 minutes.</p>
             <button class="action" id="wav">Export passage</button><button class="action" id="chapterWav">Export section</button>
           </details>
-          <div id="fallback" hidden>
-            <h3>Scan recovery</h3>
-            <p>Retry unreadable lines or an empty page with Datalab’s full Latin text models. No tables, math or other scripts. Local files only, for this tab.</p>
-            <p><a href="https://huggingface.co/datalab-to/indra-ocr/tree/a04fa100e778192aa54d040a983983c6d3ee4ce5" target="_blank" rel="noreferrer">Indra OCR v1.2.0</a> · unmodified weights · 6,014,631 bytes. Select meta.json, rec.onnx, det.onnx and orient.onnx.</p>
-            <p><a href="/indra-license.txt" target="_blank" rel="noopener">Datalab OpenRAIL-M license</a> · Personal use only here. Competing services and other restricted uses are prohibited.</p>
-            <label class="check"><input id="fullConsent" autocomplete="off" type="checkbox">I accept the license and qualify for personal use.</label>
-            <input id="fullFiles" autocomplete="off" type="file" multiple accept=".onnx,.json" aria-label="Local Indra OCR files" disabled>
-            <small id="fullStatus" role="status"></small>
-          </div>
+        </details>
+      </section>
+      <section id="scanDeveloperPanel" hidden>
+        <details id="fallback" hidden>
+          <summary id="fallbackToggle">Local scan recovery</summary>
+          <p>Indra Tiny can retry missed lines with the full Latin model. This is optional, lasts for this tab only and does not affect Tesseract.</p>
+          <p><a href="https://huggingface.co/datalab-to/indra-ocr/tree/a04fa100e778192aa54d040a983983c6d3ee4ce5" target="_blank" rel="noreferrer">Indra OCR v1.2.0</a> · unmodified weights · 6,014,631 bytes. Select meta.json, rec.onnx, det.onnx and orient.onnx.</p>
+          <p><a href="/indra-license.txt" target="_blank" rel="noopener">Datalab OpenRAIL-M license</a> · Personal use only here. Competing services and other restricted uses are prohibited.</p>
+          <label class="check"><input id="fullConsent" autocomplete="off" type="checkbox">I accept the license and qualify for personal use.</label>
+          <input id="fullFiles" autocomplete="off" type="file" multiple accept=".onnx,.json" aria-label="Local Indra OCR files" disabled>
+          <small id="fullStatus" role="status"></small>
         </details>
       </section>
       <section id="exportPanel" hidden>

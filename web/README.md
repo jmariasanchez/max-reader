@@ -2,9 +2,11 @@
 
 Public beta: https://max-reader-blood.vercel.app
 
-Start with *The Night Ferry*, choose **Add book** for a local EPUB or PDF, or reopen a book from **Library**. Beside Play, use the page or chapter arrows to turn, or click the number to open contents, bookmarks and history. Turns and narration skip sections without text. Select an exact page in Contents to inspect or scan it.
+Start with *The Night Ferry*, choose **Open book** (Ctrl/Cmd O), drop a local EPUB or PDF onto the reader, or resume from **Library**. **Previous**, **Play** and **Next** stay at the bottom while you scroll. Click the page or chapter number to jump directly by number, browse contents, revisit bookmarks or see history.
 
-Space plays or pauses. Left and right move by passage, Shift + left or right turns a page or chapter, B bookmarks, Ctrl/Cmd F searches, and Escape closes a panel or stops narration. Click the narrator to choose or preview a voice. **Reading settings** controls text size, theme and typeface. Expand **Developer mode** there for models, offline storage, scan recovery and short audio clips. No book content is sent to a service.
+Page turns and narration skip sections without text. If a PDF only has scans, turn through it and choose **Scan page** where you want to read. An exact jump can also land on a page without text. The reader only shows the original image if you ask for **View original** in **Aa → Scanned pages**. It reads visible PDF text and choice fields when available, excluding password fields.
+
+Space plays or pauses. Left and right move by passage, Shift + left or right turns a page or chapter, B bookmarks, Ctrl/Cmd F searches, and Escape closes a panel or stops narration. Click the narrator to choose or preview a voice. **Aa** opens reading settings for text size, theme and typeface. Expand **Developer mode** there for models, offline storage, scan tools and short audio clips. No book content is sent to a service.
 
 **Privacy & local data** in Settings explains browser-profile access, Vercel requests and public model downloads from Hugging Face. **Offline cache** shows saved speech bytes. Clearing voices stops narration and removes the cached model files after confirmation, without clearing books, bookmarks or OCR. Clear this site’s browser data to remove the entire library. Always retain original files.
 
@@ -17,6 +19,7 @@ npm ci --ignore-scripts
 npm run check
 npm run build
 npm test
+node tests/reader-layout.mjs
 python3 -m http.server 4781 --bind 127.0.0.1 --directory dist
 # Another terminal, also from web/:
 node tests/reader.mjs http://127.0.0.1:4781
@@ -83,7 +86,7 @@ After installing the optional Playwright browsers, `node tests/long-wave.mjs` ex
 
 ## PDF scanning and Indra Tiny weights
 
-Use **Reading settings → Scanned pages** with a PDF open. Prefer the PDF's text layer when it reads well. **Scan this PDF page** and **Scan page range** both load Indra Tiny on demand. **Scan with Tesseract** is a separate English-only alternative for one page (5,950,082 bytes). Retrying a line never downloads another engine.
+Use **Scan page** directly on a page without text, or **Aa → Scanned pages** for a page or range. Prefer the PDF's text layer when it reads well. Scanning loads Indra Tiny on demand. For a separate English-only alternative on one page (5,950,082 bytes), choose **Developer mode → Scan tools → Use Tesseract instead**. Retrying a line never downloads another engine.
 
 For a range, choose at least two pages and confirm replacement of the reader's saved text. Both end pages are included. A blank result leaves that page unchanged. Cancel or press Escape before saving to discard the entire pending range. The PDF itself is never edited. On success, the reader saves one IndexedDB record, reindexes with Blood and remaps positions by page and passage offset, not by matching words.
 
@@ -100,7 +103,7 @@ The three graphs total **472,800 bytes**. The roughly 15.4 MB uncompressed paylo
 
 If a detected line decodes to blank or scores below 50% mean token confidence, Tiny retries it **once** from the original image. It stretches the line horizontally by 2.5× (up to 4,096 pixels) and adjusts contrast using the central text band. To avoid reading amplified specks as text, the retry must score at least 80% and contain at least two letters or digits. These scores are heuristics, not accuracy guarantees.
 
-**Optional Indra OCR fallback.** Under **Developer mode → Scan recovery**, review the [license](src/indra-license.txt). If eligible for personal use, opt in and select `meta.json`, `rec.onnx`, `det.onnx` and `orient.onnx` together from the [pinned v1.2.0 checkpoint](https://huggingface.co/datalab-to/indra-ocr/tree/a04fa100e778192aa54d040a983983c6d3ee4ce5). `indra.js` checks names, exact sizes (6,014,631 bytes total) and SHA-256. The reader never downloads, uploads or persists those files. They stay in memory for this tab until deselected or reloaded. Only OCR text is saved.
+**Optional Indra OCR fallback.** Under **Developer mode → Scan tools → Local scan recovery**, review the [license](src/indra-license.txt). If eligible for personal use, opt in and select `meta.json`, `rec.onnx`, `det.onnx` and `orient.onnx` together from the [pinned v1.2.0 checkpoint](https://huggingface.co/datalab-to/indra-ocr/tree/a04fa100e778192aa54d040a983983c6d3ee4ce5). `indra.js` checks names, exact sizes (6,014,631 bytes total) and SHA-256. The reader never downloads, uploads or persists those files. They stay in memory for this tab until deselected or reloaded. Only OCR text is saved.
 
 The same WASM worker opens the full Latin graphs only when Tiny still has a rejected line or no text. It preserves accepted lines and retries rejected crops with the larger recognizer and a 4× stretch if needed. On a completely unreadable page it can redo orientation and detection from the original bitmap. Unresolved lines are omitted. It cannot catch confident misreadings or lines missed entirely on an otherwise readable page. No Python, Pyodide or hosted inference. Sparse sideways text can still fail.
 

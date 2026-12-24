@@ -114,6 +114,10 @@ impl Pdf {
             "Cannot render PDF page for OCR"
         );
         let n = (w * h) as usize;
+        // The renderer paints opaque white first. A blank sheet needs no scan engine.
+        if pixels[..n * 4].iter().all(|&channel| channel == 255) {
+            return Ok(String::new());
+        }
         for i in 0..n {
             pixels.copy_within(i * 4..i * 4 + 3, i * 3);
         }

@@ -201,11 +201,13 @@ fn main() -> Result<()> {
     if tooling {
         reader.lib.dark = false;
     }
+    reader.sidebar = false;
     let spec = AppSpec {
         min_size: Some((650., 510.)),
         poll: Some(Reader::tick),
         on_key: Some(Reader::key),
         scenes: &[
+            ("sidebar", |s| s.sidebar = true),
             ("dark", |s| s.lib.dark = true),
             ("shelf", |s| s.panel = reader::Panel::Shelf),
             ("contents", |s| {

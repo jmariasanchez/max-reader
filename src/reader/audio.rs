@@ -217,7 +217,7 @@ impl Reader {
         changed
     }
     pub fn audiobook_options(&mut self) {
-        if self.busy() || self.audio.running() {
+        if self.busy() {
             return;
         }
         self.close_panel();
@@ -236,13 +236,20 @@ impl Reader {
         speech::valid_range(from, to, self.page.count).then_some((from, to))
     }
 
+    pub fn export_audiobook(&mut self, tx: &mut Tx) {
+        self.save_audiobook(tx, 1, self.page.count);
+    }
+
     pub fn audiobook_dialog(&mut self, tx: &mut Tx) {
+        if let Some((first, last)) = self.audiobook_range() {
+            self.save_audiobook(tx, first, last);
+        }
+    }
+
+    fn save_audiobook(&mut self, tx: &mut Tx, first: usize, last: usize) {
         if self.busy() || self.audio.running() {
             return;
         }
-        let Some((first, last)) = self.audiobook_range() else {
-            return;
-        };
         let source = self.page.path.clone();
         let voice = self.lib.voice;
         let speed = self.lib.speed as f32 / 100.;

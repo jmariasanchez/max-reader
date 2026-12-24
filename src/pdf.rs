@@ -17,7 +17,7 @@ pub struct OcrUnavailable;
 
 impl std::fmt::Display for OcrUnavailable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Cannot start OCR. Verify scan models in Reading voice")
+        f.write_str("Cannot start OCR. Verify scan models in Developer mode")
     }
 }
 

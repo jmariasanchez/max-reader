@@ -76,6 +76,6 @@ export async function renderBook(id, handle, engine, passages, signal, report, o
   }
   const file = await handle.getFile()
   if (file.size !== written + 44) throw Error('Saved WAV length mismatch. The draft is still available.')
-  await finishDraft(id, { revision, label, cues, size: file.size, modified: file.lastModified })
+  await finishDraft(id, { key, revision, label, cues, size: file.size, modified: file.lastModified })
   return file
 }

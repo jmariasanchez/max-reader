@@ -54,11 +54,16 @@ async function openPdf(data, fallback) {
     const title = label(metadata?.info.Title) || label(metadata?.metadata?.get('dc:title')) || fallback
     const sections = []
     for (let n = 1; n <= pdf.numPages; n++) {
-      const page = await pdf.getPage(n)
-      const { items } = await page.getTextContent()
-      const text = items.map(item => item.str + (item.hasEOL ? '\n' : '')).join('')
+      // Keep page numbers and outline targets intact if one page cannot be read.
+      let page, text = ''
+      try {
+        page = await pdf.getPage(n)
+        const { items } = await page.getTextContent()
+        text = items.map(item => item.str + (item.hasEOL ? '\n' : '')).join('')
+      } catch (error) {
+        if (error.name !== 'UnknownErrorException' && error.name !== 'FormatError') throw error
+      } finally { page?.cleanup() }
       sections.push({ label: `Page ${n}`, text: clean(text).trim() })
-      page.cleanup()
     }
     const outline = await pdfOutline(pdf)
     async function render(index, canvas) {

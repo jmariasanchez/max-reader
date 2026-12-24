@@ -7,10 +7,10 @@ pub(super) fn options(s: &Reader, p: Ink) -> El {
     let heading = row()
         .w_full()
         .center_y()
-        .child(serif("Create audiobook", 25., 600., p.body))
+        .child(serif("Developer mode", 25., 600., p.body))
         .child(space())
         .child(
-            p.button("close-audiobook", "Close audiobook settings", &CLOSE)
+            p.button("close-audiobook", "Close developer mode", &CLOSE)
                 .on_press(Reader::close_panel),
         );
     let mut presets = row().w_full().center_y().gap(6.);
@@ -90,19 +90,55 @@ pub(super) fn options(s: &Reader, p: Ink) -> El {
     } else {
         format!("Enter a start and end in order, from 1 to {count}.")
     };
-    col().key("audiobook-options").grow(1.).min_h(0.).w_full()
-        .scroll(Default::default()).gap(13.).pb(16.)
+    let wav = format!("Export {} as WAV", s.page.unit().to_lowercase());
+    col()
+        .key("audiobook-options")
+        .grow(1.)
+        .min_h(0.)
+        .w_full()
+        .scroll(Default::default())
+        .gap(10.)
+        .pb(16.)
         .child(heading)
-        .child(label(&s.page.title, 15., 600., p.accent).w_full().truncate().help(s.page.title.clone()))
+        .child(
+            label(
+                format!("Audiobook range · {}", s.page.title),
+                15.,
+                600.,
+                p.accent,
+            )
+            .w_full()
+            .truncate()
+            .help(s.page.title.clone()),
+        )
         .child(presets)
         .child(inputs)
         .child(p.rule())
-        .child(row().w_full().gap(8.).center_y()
-            .child(icon(&WAVE, 18.).color(p.accent))
-            .child(label(summary, 14., 520., p.body).grow(1.).min_w(0.).wrap())
-            .child(p.target("save-audiobook", "Save audiobook as M4A").h(40.).px(14.)
-                .fill(p.accent).disabled(range.is_none() || s.busy() || s.audio.running())
-                .child(icon(&DOWNLOAD, 16.).color(p.inverse))
-                .child(label("Save M4A", 14., 600., p.inverse)).on_press(Reader::audiobook_dialog)))
-        .child(label("One continuous AAC file, created on this Mac. You can keep reading or cancel the export while it runs.", 13., 420., p.soft).w_full().wrap())
+        .child(
+            row()
+                .w_full()
+                .gap(8.)
+                .center_y()
+                .child(icon(&WAVE, 18.).color(p.accent))
+                .child(label(summary, 14., 520., p.body).grow(1.).min_w(0.).wrap())
+                .child(
+                    p.target("save-audiobook", "Save audiobook as M4A")
+                        .h(40.)
+                        .px(14.)
+                        .fill(p.accent)
+                        .disabled(range.is_none() || s.busy() || s.audio.running())
+                        .child(icon(&DOWNLOAD, 16.).color(p.inverse))
+                        .child(label("Save M4A", 14., 600., p.inverse))
+                        .on_press(Reader::audiobook_dialog),
+                ),
+        )
+        .child(
+            p.target("export", &wav)
+                .disabled(s.busy() || s.audio.running() || s.page.phrases.is_empty())
+                .child(icon(&DOWNLOAD, 16.).color(p.accent))
+                .child(label(wav, 13., 550., p.accent))
+                .on_press(Reader::export_dialog),
+        )
+        .child(p.rule())
+        .child(model_settings(s, p))
 }

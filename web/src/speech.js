@@ -180,12 +180,12 @@ export class Narrator {
         received.set(file.key, bytes)
         const done = [...received.values()].reduce((n, size) => n + size, 0)
         const percent = Math.min(100, Math.floor(100 * done / (total || file.size)))
-        if (percent !== lastPercent) report(`Downloading ${file.path} · ${percent}%`)
+        if (percent !== lastPercent) report(`Downloading voice · ${percent}%`)
         lastPercent = percent
       }
       const blob = source === 1 ? saved.blob : source === 2 ? upload : await download(file, progress, signal)
       signal.throwIfAborted()
-      report(`Verifying ${file.path.split('/').at(-1)}…`)
+      report('Checking voice…')
       const entry = await verify(this.core, file, blob, saved?.hash)
       signal.throwIfAborted()
       if (source !== 1) {

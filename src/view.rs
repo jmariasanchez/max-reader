@@ -4,7 +4,7 @@ mod browse;
 mod shelf;
 use crate::{
     library::Position,
-    reader::{Panel, Reader, TYPES},
+    reader::{Direction, Panel, Reader, TYPES},
 };
 use art::*;
 use max_reader::{
@@ -95,19 +95,7 @@ fn sidebar(s: &Reader, p: Ink, width: f32) -> El {
         .w_full()
         .scroll(Default::default())
         .gap(7.)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .child(heading("Library"))
-                .child(space())
-                .child(
-                    p.target("manage", "Manage library (⌘L)")
-                        .h(26.)
-                        .child(label("All books", 12.5, 550., p.accent))
-                        .on_press(Reader::shelf),
-                ),
-        );
+        .child(heading("Recent"));
     for (i, b) in s.lib.books.iter().take(8).enumerate() {
         let selected = b.path == s.page.path;
         let path = b.path.clone();
@@ -204,27 +192,42 @@ fn sidebar(s: &Reader, p: Ink, width: f32) -> El {
         .pb(16.)
         .gap(if width < 210. { 10. } else { 19. })
         .child(
-            row()
-                .h(34.)
-                .center_y()
-                .gap(9.)
-                .px(6.)
-                .child(icon(&LOGO, 27.).color(p.accent))
-                .child(label("Max Reader", 18., 640., p.body)),
+            p.target("manage", "Library")
+                .help("Library (⌘L)")
+                .w_full()
+                .checked(s.panel == Panel::Shelf)
+                .child(icon(&LOGO, 23.).color(p.accent))
+                .child(label("Library", 17., 600., p.body))
+                .child(space())
+                .child(icon(&FORWARD, 16.).color(p.soft))
+                .on_press(Reader::shelf),
         )
         .child(
-            p.target("open", "Open book")
+            add_book(p)
                 .w_full()
                 .h(41.)
                 .fill(p.accent)
                 .child(icon(&PLUS, 17.).color(p.inverse))
-                .child(label("Open book", 14., 600., p.inverse))
-                .help("Open a PDF or EPUB (⌘O)")
-                .on_press(Reader::dialog),
+                .child(label("Add book", 14., 600., p.inverse)),
         )
         .child(books)
         .child(p.rule())
         .child(sidebar_actions(s, p))
+}
+
+fn add_book(p: Ink) -> El {
+    p.target("open", "Open book")
+        .help("Add book · PDF or EPUB (⌘O)")
+        .on_press(Reader::dialog)
+}
+
+fn export_audiobook(s: &Reader, p: Ink) -> El {
+    p.target("export-audiobook", "Export audiobook")
+        .help("Export the whole book as M4A (⌘E)")
+        .disabled(s.busy() || s.audio.running())
+        .child(icon(&DOWNLOAD, 16.).color(p.accent))
+        .child(label("Export audiobook", 13., 550., p.body))
+        .on_press(Reader::export_audiobook)
 }
 
 fn bookmark_row(s: &Reader, i: usize, p: Ink) -> El {
@@ -255,24 +258,17 @@ fn sidebar_actions(s: &Reader, p: Ink) -> El {
                 .child(space())
                 .on_press(Reader::contents),
         )
+        .child(export_audiobook(s, p).w_full().child(space()))
         .child(
-            p.target("audiobook", "Create audiobook (⌘U)")
+            p.target("audiobook", "Developer mode")
                 .w_full()
+                .help("Custom exports and offline models (⌘U)")
                 .checked(s.panel == Panel::Audiobook)
-                .disabled(s.busy() || s.audio.running())
-                .child(icon(&WAVE, 16.).color(p.accent))
-                .child(label("Audiobook", 13., 550., p.body))
+                .disabled(s.busy())
+                .child(label("Developer mode", 12.5, 500., p.soft))
                 .child(space())
+                .child(icon(&FORWARD, 15.).color(p.soft))
                 .on_press(Reader::audiobook_options),
-        )
-        .child(
-            p.target("export", "Export section as WAV (⌘E)")
-                .w_full()
-                .disabled(s.busy() || s.audio.running() || s.page.phrases.is_empty())
-                .child(icon(&DOWNLOAD, 16.).color(p.accent))
-                .child(label("Export WAV", 13., 550., p.body))
-                .child(space())
-                .on_press(Reader::export_dialog),
         )
 }
 fn header(s: &Reader, p: Ink, narrow: bool) -> El {
@@ -284,74 +280,45 @@ fn header(s: &Reader, p: Ink, narrow: bool) -> El {
     });
     let mut bar = row()
         .w_full()
-        .h(59.)
+        .h(51.)
         .px(if narrow { 9. } else { 21. })
         .center_y()
         .gap(4.)
         .window_drag()
         .child(
-            p.button("sidebar", "Show or hide library", &SHELF)
+            p.button("sidebar", "Show or hide sidebar", &SHELF)
                 .on_press(|s: &mut Reader| s.sidebar = !s.sidebar),
         );
     if !s.sidebar {
         bar = bar
             .child(
-                p.button("open", "Open book", &PLUS)
-                    .on_press(Reader::dialog),
+                p.target("manage", "Library")
+                    .child(label("Library", 13., 600., p.body))
+                    .on_press(Reader::shelf),
             )
+            .child(add_book(p).child(label("Add book", 13., 600., p.accent)))
+            .child(export_audiobook(s, p))
             .child(
                 p.button("browse-book", "Contents and search (⌘T)", &LIST)
                     .on_press(Reader::contents),
             );
     }
-    bar = bar
-        .child(space())
-        .child(
-            p.button("back", "Previous section", &BACK)
-                .disabled(s.page.index == 0)
-                .on_press(|s: &mut Reader| s.go(s.page.index.saturating_sub(1))),
-        )
-        .child(label(s.page.unit(), 13., 500., p.soft))
-        .child(
-            text_input(&s.jump, TextStyle::new(13., 600.))
-                .key("jump")
-                .label("Go to section")
-                .single_line()
-                .h(29.)
-                .w(50.)
-                .px(6.)
-                .py(6.)
-                .radius(6.)
-                .fill(p.rail)
-                .color(p.body)
-                .on_edit(|s: &mut Reader| &mut s.jump)
-                .on_submit(Reader::submit_jump),
-        )
-        .child(label(format!("of {}", s.page.count), 13., 500., p.soft))
-        .child(
-            p.button("forward", "Next section", &FORWARD)
-                .disabled(s.page.index + 1 >= s.page.count)
-                .on_press(|s: &mut Reader| s.go(s.page.index + 1)),
-        )
-        .child(space());
-    if !narrow {
+    bar = bar.child(space()).child(
+        p.button("search", "Find in section (⌘F)", &SEARCH)
+            .on_press(Reader::find),
+    );
+    for (key, name, n) in [
+        ("smaller", "Smaller text", -2),
+        ("larger", "Larger text", 2),
+    ] {
         bar = bar.child(
-            p.button("search", "Find in section (⌘F)", &SEARCH)
-                .on_press(Reader::find),
+            p.target(key, name)
+                .w(30.)
+                .px(0.)
+                .help(name)
+                .child(serif("A", if n < 0 { 14. } else { 20. }, 500., p.body))
+                .on_press(move |s: &mut Reader| s.text_size(n)),
         );
-        for (key, name, n) in [
-            ("smaller", "Smaller text", -2),
-            ("larger", "Larger text", 2),
-        ] {
-            bar = bar.child(
-                p.target(key, name)
-                    .w(30.)
-                    .px(0.)
-                    .help(name)
-                    .child(serif("A", if n < 0 { 14. } else { 20. }, 500., p.body))
-                    .on_press(move |s: &mut Reader| s.text_size(n)),
-            );
-        }
     }
     bar.child(
         p.button(
@@ -459,9 +426,6 @@ fn transcript(s: &Reader, p: Ink, compact: bool) -> El {
         .w_full()
         .scroll(Default::default())
         .pb(35.);
-    if s.page.path.is_none() && !compact {
-        list = list.child(crossing().w_full().h(125.).clip_rounded(10.));
-    }
     list = list.child(
         col()
             .w_full()
@@ -500,7 +464,7 @@ fn transcript(s: &Reader, p: Ink, compact: bool) -> El {
     if n == 0 {
         return list.child(
             label(
-                "No readable text here. Continue to the next section.",
+                format!("No readable text on this {}.", s.page.unit().to_lowercase()),
                 15.,
                 450.,
                 p.soft,
@@ -534,7 +498,7 @@ fn voices(s: &Reader, p: Ink, compact: bool) -> El {
             p.button("close-voices", "Close voices", &CLOSE)
                 .on_press(Reader::close_panel),
         );
-    let intro = "English speech runs on this Mac. Both open voices share a 65 MB model. Your books stay here.";
+    let intro = "Choose a voice or play a preview. Speech runs on this Mac.";
     let mut list = col()
         .key("voices")
         .grow(1.)
@@ -544,16 +508,12 @@ fn voices(s: &Reader, p: Ink, compact: bool) -> El {
         .gap(if compact { 7. } else { 12. })
         .child(title)
         .child(label(intro, 14., 420., p.soft).w_full().wrap());
-    let mut cached = 0;
     for (i, name) in VOICES.iter().enumerate() {
         if !available(i) {
             continue;
         }
         let selected = i == s.lib.voice;
         let offline = max_reader::speech::cached(i);
-        if i < 2 && offline {
-            cached += 1;
-        }
         let mut button = p
             .target(&format!("voice-{i}"), name)
             .grow(1.)
@@ -565,10 +525,11 @@ fn voices(s: &Reader, p: Ink, compact: bool) -> El {
             .fill(if selected { p.tint } else { p.rail })
             .child(icon(&WAVE, 21.).color(p.accent))
             .child(label(*name, 15., 600., p.body))
-            .child(space())
-            .child(label(model_name(i), 13., 450., p.soft));
+            .child(space());
         if !offline {
-            button = button.child(icon(&DOWNLOAD, 16.).color(p.soft));
+            button = button
+                .child(label("65 MB", 13., 450., p.soft))
+                .child(icon(&DOWNLOAD, 16.).color(p.soft));
         }
         if selected {
             button = button.child(icon(&CHECK, 18.).color(p.accent));
@@ -604,6 +565,16 @@ fn voices(s: &Reader, p: Ink, compact: bool) -> El {
                 ),
         );
     }
+    list
+}
+fn model_settings(s: &Reader, p: Ink) -> El {
+    let cached = (0..2).filter(|&i| max_reader::speech::cached(i)).count();
+    let mut list = col().w_full().gap(10.).child(label(
+        format!("Voice model: {}", model_name(s.lib.voice)),
+        14.,
+        550.,
+        p.body,
+    ));
     let offline = s.force_offline || s.lib.cache_only;
     let mode = if s.force_offline {
         "Offline only (locked by --offline)"
@@ -686,6 +657,62 @@ fn voices(s: &Reader, p: Ink, compact: bool) -> El {
         list = list.child(label(note, 13., 420., p.soft).w_full().wrap());
     }
     list
+}
+fn paging(s: &Reader, p: Ink, tight: bool) -> El {
+    let unit = s.page.unit().to_lowercase();
+    let previous = format!("Previous {unit}");
+    let next = format!("Next {unit}");
+    let first = s.busy() || s.page.index == 0;
+    let last = s.busy() || s.page.index + 1 >= s.page.count;
+    let back_color = if first { p.soft.alpha(0.6) } else { p.accent };
+    let next_color = if last { p.soft.alpha(0.6) } else { p.accent };
+    row()
+        .w_full()
+        .center_y()
+        .gap(5.)
+        .child(
+            p.target("back", &previous)
+                .disabled(first)
+                .child(icon(&BACK, 17.).color(back_color))
+                .child(label(
+                    if tight { "Previous" } else { &previous },
+                    13.,
+                    550.,
+                    back_color,
+                ))
+                .on_press(|s: &mut Reader| s.turn(Direction::Backward)),
+        )
+        .child(space())
+        .child(label(s.page.unit(), 13., 500., p.soft))
+        .child(
+            text_input(&s.jump, TextStyle::new(13., 600.))
+                .key("jump")
+                .label(format!("Go to {unit}"))
+                .single_line()
+                .h(29.)
+                .w(50.)
+                .px(6.)
+                .py(6.)
+                .radius(6.)
+                .fill(p.rail)
+                .color(p.body)
+                .on_edit(|s: &mut Reader| &mut s.jump)
+                .on_submit(Reader::submit_jump),
+        )
+        .child(label(format!("of {}", s.page.count), 13., 500., p.soft))
+        .child(space())
+        .child(
+            p.target("forward", &next)
+                .disabled(last)
+                .child(label(
+                    if tight { "Next" } else { &next },
+                    13.,
+                    550.,
+                    next_color,
+                ))
+                .child(icon(&FORWARD, 17.).color(next_color))
+                .on_press(|s: &mut Reader| s.turn(Direction::Forward)),
+        )
 }
 fn player(s: &Reader, p: Ink, width: f32) -> El {
     let n = s.page.phrases.len();
@@ -843,9 +870,10 @@ fn player(s: &Reader, p: Ink, width: f32) -> El {
     }
     col()
         .w_full()
-        .pt(7.)
-        .pb(14.)
-        .gap(6.)
+        .pt(5.)
+        .pb(10.)
+        .gap(3.)
+        .child(paging(s, p, tight))
         .child(
             timeline.child(progress).child(
                 label(&info, 12., 500., p.soft)

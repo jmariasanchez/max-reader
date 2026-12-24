@@ -30,6 +30,8 @@ function icon(button, name, label) {
 }
 function panel(id, title) {
   for (const section of drawer.querySelectorAll('section')) section.hidden = section.id !== id + 'Panel'
+  if (id === 'export') $('exportProgress').after($('panelMessage'))
+  else drawer.append($('panelMessage'))
   $('panelTitle').textContent = title
   if (!drawer.open) drawer.showModal()
   drawer.querySelector('.panels').scrollTop = 0
@@ -63,7 +65,7 @@ const assetSizes = new Map([...Object.values(voices), ...models.flatMap(model =>
   .map(file => [file.sha256 || file.gitBlob, file.size]))
 const settings = { size: 21, font: 'serif', theme: 'light', rate: 1,
   ...(await get('settings', 'prefs').catch(e => { message(e.message, true) })) }
-let book, meta, entries, starts, index, view, pageImage
+let book, meta, entries, starts, index, view, pageImage, skippedPage
 let state = 0, job, mode, offline = false, cachedShell = false, loading = false
 let scanning = false, savingScans = false
 const stopped = 0, buffering = 1, playing = 2, paused = 3, exporting = 4
@@ -95,7 +97,6 @@ for (const id of ['size','theme','font','rate']) on(id, () => {
   return put('settings', 'prefs', settings)
 }, 'input')
 on('normal', () => { $('rate').value = 1; $('rate').dispatchEvent(new Event('input')) })
-on('appearance', () => panel('appearance', 'Reading appearance'))
 on('speed', () => panel('speed', 'Playback speed'))
 on('close', () => drawer.close())
 drawer.addEventListener('click', e => { if (e.clientX < drawer.getBoundingClientRect().left) drawer.close() })
@@ -156,9 +157,12 @@ async function openBook(file, id) {
     $('ferry').hidden = book !== sample
     $('ferry').style.display = book === sample ? '' : 'none'
     $('query').value = ''
+    $('scans').hidden = $('fallback').hidden = !book.render
     $('original').disabled = !book.render
     $('batchScan').hidden = !book.render || starts.length < 2
-    show(meta.position, false)
+    const initial = previous ? meta.position : readable(0, 1) ?? 0
+    show(initial, false)
+    if (!previous && view > 0) skipped(0)
     save()
     await put('settings', 'last', id)
   } catch (error) {
@@ -175,7 +179,11 @@ async function renderPage() {
   const canvas = document.createElement('canvas')
   const capture = pageImage = { canvas, ready: book.render(view, canvas) }
   canvas.setAttribute('aria-label', section().label)
-  await capture.ready
+  try { await capture.ready } catch (error) {
+    if (capture !== pageImage) return
+    pageImage = null
+    throw error
+  }
   if (capture === pageImage) $('facsimile').replaceChildren(canvas)
 }
 function renderSection() {
@@ -184,8 +192,12 @@ function renderSection() {
   $('facsimile').replaceChildren()
   $('label').textContent = (book === sample ? `Chapter ${view + 1} · ` : '') + section().label
   $('sectionNumber').textContent = `${view + 1} of ${starts.length}`
-  $('back').disabled = view === 0
-  $('forward').disabled = view === starts.length - 1
+  const unit = book.render ? 'Page' : 'Chapter'
+  $('unit').textContent = unit
+  $('back').title = `Previous ${unit.toLowerCase()} (Shift + Left)`
+  $('forward').title = `Next ${unit.toLowerCase()} (Shift + Right)`
+  $('back').disabled = adjacent(-1) == null
+  $('forward').disabled = adjacent(1) == null
   $('pages').replaceChildren()
   const end = starts[view + 1] ?? entries.length
   let p, last
@@ -202,7 +214,11 @@ function renderSection() {
     span.dataset.index = i
     p.append(span)
   }
-  $('scan').hidden = !!here().text || !book.render
+  skippedPage = null
+  $('scan').hidden = !!here().text
+  $('scanNote').textContent = `No readable text on this ${unit.toLowerCase()}.`
+  $('scanNow').hidden = !book.render
+  $('scanNow').textContent = 'Read scan'
   if (!$('batchScan').hidden) {
     const first = Math.min(view + 1, starts.length - 1)
     $('batchFrom').max = starts.length - 1
@@ -213,7 +229,7 @@ function renderSection() {
   }
   resetConsent()
   $('original').textContent = 'Show PDF page'
-  if (!$('scan').hidden) run(renderPage)
+  if (!$('scan').hidden && book.render) run(renderPage)
   window.scrollTo(0, 0)
 }
 function show(request, remember = true) {
@@ -233,16 +249,16 @@ function show(request, remember = true) {
   active.parentNode.classList.add('current')
   active.setAttribute('aria-current', 'true')
   const rect = active.getBoundingClientRect()
-  if (rect.top < 85 || rect.bottom > innerHeight - 135) active.scrollIntoView({ block: 'center' })
+  if (here().text && (rect.top < 85 || rect.bottom > $('player').getBoundingClientRect().top - 20)) active.scrollIntoView({ block: 'center' })
   $('bookmark').setAttribute('aria-pressed', String(meta.bookmarks.includes(pos)))
-  $('position').textContent = `${pos + 1} / ${entries.length}`
   $('seek').max = entries.length - 1
   $('seek').value = pos
   $('seek').style.setProperty('--at', `${100 * pos / Math.max(1, entries.length - 1)}%`)
   $('seek').setAttribute('aria-valuetext', `Passage ${pos + 1} of ${entries.length}`)
-  $('prev').disabled = pos === 0
-  $('next').disabled = pos === entries.length - 1
-  $('play').disabled = $('wav').disabled = $('chapterWav').disabled = !here().text
+  $('prev').disabled = readable(pos - 1, -1) == null
+  $('next').disabled = readable(pos + 1, 1) == null
+  $('play').disabled = !here().text && $('next').disabled
+  $('wav').disabled = $('chapterWav').disabled = !here().text
   if (media) media.metadata = new MediaMetadata({ title: book.title, artist: section().label })
 }
 function seek(pos) {
@@ -262,17 +278,48 @@ function seek(pos) {
   save()
   if (resume && here().text) return start('read')
 }
+// Leave blank rows in the coordinate space for bookmarks, scans and explicit jumps.
+function readable(pos, direction) {
+  while (entries[pos]) {
+    if (entries[pos].text) return pos
+    pos += direction
+  }
+}
+function adjacent(direction) {
+  const pos = readable(direction > 0 ? starts[view + 1] : starts[view] - 1, direction)
+  if (pos != null) return entries[pos].section
+  // A scan-only document still needs a way to browse its images.
+  if (!here().text && starts[view + direction] != null) return view + direction
+}
+function skipped(page) {
+  skippedPage = page
+  $('scan').hidden = false
+  const unit = book.render ? 'page' : 'chapter'
+  const count = Math.abs(view - page)
+  $('scanNote').textContent = count === 1 ? `Skipped ${unit} ${page + 1} without text.` : `Skipped ${count} ${unit}s without text.`
+  $('scanNow').textContent = 'Review scan'
+}
+function turn(direction) {
+  const target = adjacent(direction)
+  if (target == null || loading || savingScans) return
+  const first = view + direction
+  const result = seek(starts[target])
+  if (target !== first) skipped(first)
+  return result
+}
 function step(forward) {
   if (mode === 'follow') {
     const i = cueIndex('position', meta.position)
     return seek(timing.cues[core.step(i, timing.cues.length, forward)].position)
   }
-  return seek(core.step(meta.position, entries.length, forward))
+  const direction = forward ? 1 : -1
+  const pos = readable(meta.position + direction, direction)
+  if (pos != null) return seek(pos)
 }
 on('prev', () => step(false))
 on('next', () => step(true))
-on('back', () => seek(starts[view - 1]))
-on('forward', () => seek(starts[view + 1]))
+on('back', () => turn(-1))
+on('forward', () => turn(1))
 on('seek', () => seek(Number($('seek').value)), 'input')
 on('pages', e => {
   if (e.target.dataset.index && getSelection().isCollapsed) return seek(Number(e.target.dataset.index))
@@ -289,10 +336,11 @@ function contents(tab) {
   list.replaceChildren()
   for (const id of ['toc', 'saved', 'recent']) $(id).setAttribute('aria-pressed', String(tab === id))
   if (tab === 'toc') {
-    const outline = book.outline?.length ? book.outline : book.sections.map(({ label }, index) => ({ label, index }))
-    for (const item of outline) row(list, item.label, book.render ? `Page ${item.index + 1}` : '', () => seek(starts[item.index]), item.index === view)
-    if (book.render && book.outline.length) {
-      for (const [i, page] of book.sections.entries()) row(list, page.label, '', () => seek(starts[i]), i === view)
+    if (book.outline?.length) {
+      for (const item of book.outline) row(list, item.label, book.render ? `Page ${item.index + 1}` : '', () => seek(starts[item.index]), item.index === view)
+    }
+    if (book.render || !book.outline?.length) {
+      for (const [i, page] of book.sections.entries()) row(list, page.label, entries[starts[i]].text ? '' : 'No text', () => seek(starts[i]), i === view)
     }
   } else {
     for (const id of tab === 'saved' ? meta.bookmarks : meta.history) passageRow(list, id)
@@ -324,7 +372,7 @@ on('library', async () => {
   }
   panel('library', 'Library')
 })
-for (const id of ['open','add']) on(id, () => $('file').click())
+on('open', () => $('file').click())
 on('file', () => {
   const file = $('file').files[0]
   $('file').value = ''
@@ -398,15 +446,8 @@ for (const id of ['model','speaker','language','quant','consent','weights']) on(
   replay.clear()
   if (id !== 'speaker') narrator.dispose()
   $('backend').textContent = ''
-  if (id === 'model') {
-    chooseModel()
-    $('voices').open = false
-  }
-  if (id === 'language') {
-    chooseLanguage()
-    // Reveal the language-specific speaker list when the current voice changes.
-    $('voices').open = true
-  }
+  if (id === 'model') chooseModel()
+  if (id === 'language') chooseLanguage()
   if (id === 'consent') {
     $('weights').disabled = !$('consent').checked
     if ($('weights').disabled) $('weights').value = ''
@@ -421,13 +462,21 @@ for (const id of ['model','speaker','language','quant','consent','weights']) on(
 function settingsPanel(section) {
   resetConsent()
   for (const details of $('settingsPanel').querySelectorAll('details')) details.open = details.id === section
-  panel('settings', 'Reader settings')
+  $('developer').open = section === 'models' || section === 'storage'
+  panel('settings', 'Reading settings')
+  if (section) $(section).scrollIntoView({ block: 'start' })
   return refreshCache()
 }
-on('voice', () => mode === 'follow' ? stop() : settingsPanel('voices'))
+on('voice', () => mode === 'follow' ? stop() : panel('voice', 'Narrator'))
 on('locked', () => settingsPanel('storage'))
-on('options', () => settingsPanel('models'))
-on('scanNow', () => settingsPanel('scans'))
+on('options', () => settingsPanel())
+on('scanNow', () => {
+  if (skippedPage != null) {
+    stop()
+    seek(starts[skippedPage])
+  }
+  return settingsPanel('scans')
+})
 async function recentUsage() {
   try {
     const { bytes, count } = await recent.stats()
@@ -473,7 +522,7 @@ on('lock', async () => {
 
 function transition(action) {
   state = core.transition(state, action)
-  if (entries) $('play').disabled = state === stopped && !here().text
+  if (entries) $('play').disabled = state === stopped && !here().text && $('next').disabled
   audioControls()
   const [glyph, label] = [['play','Play (Space)'],['square','Stop loading'],['pause','Pause (Space)'],
     ['play','Resume (Space)'],['square','Cancel export']][state]
@@ -488,7 +537,7 @@ function stop() {
   if (mode === 'follow') {
     $('audioFile').pause()
     $('voiceName').textContent = selection().voice
-    $('voice').title = 'Voice and model'
+    $('voice').title = 'Narrator'
   }
   job?.abort()
   job = mode = null
@@ -559,10 +608,10 @@ function audioControls() {
   if (pendingBook) $('draftInfo').textContent = `${pendingBook.label} · ${number(pendingBook.count)} passages saved (${(pendingBook.samples / 24000).toFixed(1)} s).` +
     (conflict ? pendingBook.revision !== textRevision() ? ' Text changed. Discard to start over.' : ' Select the original voice and model to resume.' : '')
   $('cancelBook').hidden = !busy
-  $('bookWav').hidden = busy
-  $('skipEmpty').disabled = busy
+  $('exportProgress').hidden = !busy
+  $('bookWav').hidden = busy || (!pendingBook && !!timing && timing.key === voiceKey(selection()))
   $('bookWav').textContent = pendingBook ? 'Resume audiobook' : audioCopy ? 'Replace audiobook' : 'Create audiobook'
-  $('bookWav').disabled = !audioReady || !!conflict || (!$('skipLabel').hidden && !$('skipEmpty').checked)
+  $('bookWav').disabled = !audioReady || !!conflict
   $('savedAudio').hidden = busy || !audioCopy
 }
 function displayAudio(file, track) {
@@ -593,8 +642,7 @@ function resetBookAudio() {
   pendingBook = null
   audioReady = false
   $('bookCoverage').textContent = ''
-  $('skipEmpty').checked = false
-  $('skipLabel').hidden = true
+  $('savedAudio').querySelector('details').open = false
   displayAudio(null)
 }
 async function refreshAudio() {
@@ -603,7 +651,7 @@ async function refreshAudio() {
   resetBookAudio()
   const revision = audioRevision
   const blank = starts.flatMap((start, i) => entries[start].text ? [] : [i + 1])
-  const unit = book.render ? 'pages' : 'sections'
+  const unit = book.render ? 'pages' : 'chapters'
   const readable = starts.length - blank.length
   const coverage = $('bookCoverage')
   coverage.textContent = 'Checking local storage…'
@@ -612,20 +660,26 @@ async function refreshAudio() {
     if (revision !== audioRevision) return
     pendingBook = checkpoint
     audioReady = readable > 0
-    $('skipLabel').hidden = !readable || !blank.length
-    const count = starts.length === 1 ? (readable ? 'Text available.' : 'No readable text.') : `${readable} of ${starts.length} ${unit} have text.`
-    coverage.textContent = count + (blank.length ?
-      ` No text: ${blank.slice(0, 10).join(', ')}${blank.length > 10 ? '…' : ''}.${book.render ? ' Run OCR to include scans.' : ''}` : '')
+    coverage.textContent = !readable ? 'No readable text.' + (book.render ? ' Try Scanned pages in Reading settings.' : '')
+      : blank.length ? `${readable} of ${starts.length} ${unit} have text. Skipping ${unit} without text: ${blank.slice(0, 10).join(', ')}${blank.length > 10 ? '…' : ''}.`
+      : 'Entire book · ' + selection().voice
     displayAudio(file, track)
+    return true
   } catch (error) {
     if (revision === audioRevision) coverage.textContent = `Local audiobook unavailable: ${error.message}`
   }
 }
-on('exports', () => {
-  if ($('exports').open) return refreshAudio()
-  if (compression) resetCompression()
-  if (mode !== 'follow') $('audioFile').pause()
-}, 'toggle')
+on('export', async () => {
+  if (loading || savingScans || !book) return
+  $('exportTitle').textContent = book.title
+  panel('export', 'Export audiobook')
+  if (!await refreshAudio() || !drawer.open || $('exportPanel').hidden || !audioReady) return
+  // A different recording stays available until the reader explicitly replaces it.
+  if (audioCopy) {
+    if (!pendingBook && timing?.key === voiceKey(selection())) $('downloadBook').click()
+    else $('bookCoverage').textContent += ' A previous recording is saved below.'
+  } else if (!$('bookWav').disabled) await start('book')
+})
 drawer.addEventListener('close', () => {
   if (mode !== 'follow') $('audioFile').pause()
   if (compression) resetCompression()
@@ -682,7 +736,6 @@ on('audioFile', () => {
   if (mode === 'follow') stop()
   if (audioCopy) message('Saved audio could not be read. Reopen Export or create it again.', true)
 }, 'error')
-on('skipEmpty', audioControls, 'change')
 on('discardDraft', async () => {
   if (!pendingBook || !confirm('Discard this unfinished export? The saved audiobook and original book will stay.')) return
   await discardDraft(meta.id, audioCopy, pendingBook.token)
@@ -700,7 +753,6 @@ function cancelBook() {
   message('Export stopped. Completed batches are kept under Export.', false, 3500)
 }
 on('cancelBook', cancelBook)
-drawer.addEventListener('cancel', cancelBook)
 const examples = { en: 'The ferry was already turning back toward the islands.', fr: 'Le bateau retournait déjà vers les îles.',
   de: 'Die Fähre fuhr schon zurück zu den Inseln.', es: 'El barco ya volvía hacia las islas.', pt: 'O barco já voltava para as ilhas.' }
 async function start(kind) {
@@ -717,7 +769,13 @@ async function start(kind) {
   }
   const isExport = kind === 'passage' || kind === 'section' || kind === 'book'
   const play = kind === 'read' || kind === 'preview'
-  if (kind === 'read' && !here().text) return settingsPanel('scans')
+  if (kind === 'read' && !here().text) {
+    const next = readable(meta.position + 1, 1)
+    if (next == null) return
+    show(next)
+    save()
+  }
+  if (kind === 'book') $('exportProgress').removeAttribute('value')
   if (kind !== 'save' && kind !== 'book') drawer.close()
   const controller = job = new AbortController()
   const { signal } = controller
@@ -736,17 +794,20 @@ async function start(kind) {
     if (kind === 'save') {
       message('Selected voice verified and saved.', false, 2500)
     } else if (kind === 'book') {
-      const passages = bookPassages(entries, config.lang, $('skipEmpty').checked)
+      const passages = bookPassages(entries, config.lang, true)
       const label = `${config.voice} · ${config.model.repo.split('/')[1]} · ${config.quant.toUpperCase()} · ${config.lang}`
-      const file = await saveAudio(meta.id, audioCopy, engine, passages, signal, ({ section, samples, assembled }) => {
-        report(assembled ? `Saving WAV · ${Math.round(assembled * 100)}%` :
-          `${book.render ? 'Page' : 'Section'} ${section + 1} of ${starts.length} · ${(samples / 24000).toFixed(1)} s · ${(samples * 2 / 1e6).toFixed(1)} MB`)
+      const file = await saveAudio(meta.id, audioCopy, engine, passages, signal, ({ section, position, assembled }) => {
+        if (signal.aborted) return
+        $('exportProgress').value = assembled || (position + 1) / entries.length
+        report(assembled ? `Saving audiobook · ${Math.round(assembled * 100)}%` :
+          `Creating audiobook · ${book.render ? 'Page' : 'Chapter'} ${section + 1} of ${starts.length}`)
       }, { key, revision: textRevision(), label })
       const track = await timeline(meta.id)
       signal.throwIfAborted()
       pendingBook = null
       displayAudio(file, track)
-      message('Audiobook saved. Play or download it under Export.', false, 5000)
+      $('downloadBook').click()
+      message('Audiobook saved. Download started.', false, 5000)
     } else if (isExport) {
       const passages = kind === 'section' ? narration(entries.slice(starts[view], starts[view + 1]), 0, config.lang)
         : [narration(entries, meta.position, config.lang).next().value]
@@ -754,8 +815,7 @@ async function start(kind) {
       if (!signal.aborted) message('WAV ready.', false, 2000)
     } else {
       const preview = kind === 'preview'
-      const passages = preview ? [{ text: examples[config.lang] }] : narration(entries, meta.position, config.lang)
-      let end = meta.position
+      const passages = preview ? [{ text: examples[config.lang] }] : bookPassages(entries, config.lang, true, meta.position)
       await output.play(engine, passages, signal, (position, last) => {
         if (signal.aborted) return
         backend()
@@ -767,15 +827,9 @@ async function start(kind) {
           save()
         }
         if (!preview) {
-          end = last
-          for (let i = meta.position + 1; i <= end; i++) $('line' + i).classList.add('spoken')
+          for (let i = meta.position + 1; i <= last; i++) $('line' + i).classList.add('spoken')
         }
       })
-      if (!signal.aborted && !preview && entries[end + 1]?.text === '') {
-        show(end + 1)
-        save()
-        message('Scan this page to continue.', false, 3500)
-      }
     }
   } catch (error) {
     if (!signal.aborted) {
@@ -788,10 +842,9 @@ async function start(kind) {
       clearSpoken()
       job = mode = null
       transition(event.end)
-      if (kind === 'book' && !signal.aborted && drawer.open) $('savedAudio').scrollIntoView({ block: 'nearest' })
       await refreshCache()
     }
-    if (kind === 'book' && signal.aborted && !mode && $('exports').open && !loading) await refreshAudio()
+    if (kind === 'book' && signal.aborted && !mode && drawer.open && !$('exportPanel').hidden && !loading) await refreshAudio()
   }
 }
 async function toggle() {
@@ -815,10 +868,6 @@ on('original', async () => {
   $('facsimile').scrollIntoView({ block: 'center' })
 })
 let fullFiles, fullRevision = 0
-on('fallbackToggle', () => {
-  $('fallback').hidden = !$('fallback').hidden
-  $('fallbackToggle').setAttribute('aria-expanded', String(!$('fallback').hidden))
-})
 async function selectFallback(reset) {
   const revision = ++fullRevision
   const enabled = $('fullConsent').checked
@@ -985,7 +1034,7 @@ window.addEventListener('keydown', e => {
   if (drawer.open || loading || !meta || e.altKey) return
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); $('search').click(); return }
   if (e.metaKey || e.ctrlKey || e.target.matches('input,select,textarea')) return
-  const id = { ArrowLeft:'prev', ArrowRight:'next', b:'bookmark', B:'bookmark', ' ':'play' }[e.key]
+  const id = { ArrowLeft:e.shiftKey ? 'back' : 'prev', ArrowRight:e.shiftKey ? 'forward' : 'next', b:'bookmark', B:'bookmark', ' ':'play' }[e.key]
   if (e.key === 'Escape') stop()
   if (!id || (e.key === ' ' && e.target.closest('button'))) return
   e.preventDefault()

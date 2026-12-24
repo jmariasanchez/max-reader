@@ -30,6 +30,21 @@ struct Pending {
     autoplay: bool,
 }
 
+#[derive(Clone, Copy)]
+pub enum Direction {
+    Backward,
+    Forward,
+}
+
+impl Direction {
+    fn adjacent(self, page: &Page) -> Option<usize> {
+        match self {
+            Self::Backward => page.index.checked_sub(1),
+            Self::Forward => (page.index + 1 < page.count).then_some(page.index + 1),
+        }
+    }
+}
+
 pub struct Reader {
     pub lib: Library,
     pub page: Arc<Page>,
@@ -59,6 +74,7 @@ pub struct Reader {
     store: Option<PathBuf>,
     loader: Loader,
     pending: Option<Pending>,
+    direction: Option<Direction>,
     pause_on_load: bool,
     speech: Speech,
     active: Option<u64>,
@@ -100,6 +116,7 @@ impl Reader {
             store: None,
             loader: Loader::spawn(),
             pending: None,
+            direction: None,
             pause_on_load: false,
             speech: Speech::new(),
             active: None,
@@ -201,7 +218,7 @@ impl Reader {
     }
     pub fn dialog(&mut self, tx: &mut Tx) {
         let options = FileDialogOptions {
-            title: "Open a book".into(),
+            title: "Add book".into(),
             ..Default::default()
         }
         .filter("Books", TYPES);
@@ -222,22 +239,80 @@ impl Reader {
     }
     pub fn request(&mut self, path: Option<PathBuf>, pos: Position, autoplay: bool) {
         self.close_panel();
-        self.load_section(path, pos, autoplay);
-    }
-    fn load_section(&mut self, path: Option<PathBuf>, pos: Position, autoplay: bool) {
         let paused = self.paused() && !autoplay && path == self.page.path;
         self.stop();
+        self.pause_on_load = paused;
+        self.queue(
+            path,
+            pos.page,
+            Pending {
+                phrase: pos.phrase,
+                autoplay,
+            },
+        );
+    }
+    fn queue(&mut self, path: Option<PathBuf>, page: usize, pending: Pending) {
         self.error.clear();
-        match self.loader.request(path, pos.page) {
+        match self.loader.request(path, page) {
             Ok(()) => {
-                self.pause_on_load = paused;
-                self.pending = Some(Pending {
-                    phrase: pos.phrase,
-                    autoplay,
-                });
-                self.status = "Opening book and checking for text…".into();
+                self.pending = Some(pending);
+                self.status = if self.direction.is_some() {
+                    format!("Checking {} {}…", self.page.unit().to_lowercase(), page + 1)
+                } else {
+                    "Opening book and checking for text…".into()
+                };
             }
-            Err(e) => self.error = e.to_string(),
+            Err(e) => {
+                self.stop();
+                self.error = e.to_string();
+            }
+        }
+    }
+    pub fn turn(&mut self, direction: Direction) {
+        self.turn_to(direction, 0);
+    }
+    fn turn_to(&mut self, direction: Direction, phrase: usize) {
+        if self.busy() {
+            return;
+        }
+        let Some(page) = direction.adjacent(&self.page) else {
+            return;
+        };
+        let autoplay = self.playing();
+        let paused = self.paused();
+        self.close_panel();
+        self.stop();
+        self.pause_on_load = paused;
+        self.direction = Some(direction);
+        self.queue(self.page.path.clone(), page, Pending { phrase, autoplay });
+    }
+    fn play_from(&mut self, page: usize) {
+        if page < self.page.count {
+            self.direction = Some(Direction::Forward);
+            self.queue(
+                self.page.path.clone(),
+                page,
+                Pending {
+                    phrase: 0,
+                    autoplay: true,
+                },
+            );
+        } else {
+            self.boundary(Direction::Forward);
+        }
+    }
+    fn boundary(&mut self, direction: Direction) {
+        if self.player.mode() == Mode::Ended {
+            self.status = "Finished".into();
+            self.lib.remember(&self.page, 0);
+            self.lib.books[0].pos = Position::default();
+            self.save();
+        } else {
+            self.status = match direction {
+                Direction::Backward => "Start of book",
+                Direction::Forward => "End of book",
+            }
+            .into();
         }
     }
     pub fn go(&mut self, index: usize) {
@@ -266,6 +341,25 @@ impl Reader {
         }
     }
     fn loaded(&mut self, page: Page, pending: Pending) {
+        // Exact jumps keep the retry action. A missing OCR engine affects the
+        // whole book, so don't attempt to load it again for every page.
+        if (page.read_error.is_none() || page.scan_failed)
+            && page.phrases.is_empty()
+            && let Some(direction) = self.direction
+        {
+            if let Some(next) = direction.adjacent(&page) {
+                self.queue(page.path, next, pending);
+                return;
+            }
+            self.direction = None;
+            self.boundary(direction);
+            if std::mem::take(&mut self.pause_on_load) && self.player.mode() != Mode::Ended {
+                self.player.play();
+                self.player.pause();
+            }
+            return;
+        }
+        self.direction = None;
         let paused = std::mem::take(&mut self.pause_on_load);
         self.status.clear();
         if let Some(old) = self.moving.take() {
@@ -294,7 +388,7 @@ impl Reader {
             return;
         }
         self.remember();
-        if pending.autoplay {
+        if pending.autoplay && !self.page.phrases.is_empty() {
             self.toggle();
         } else if paused {
             // Reserve a fresh token, without sending a request to the synthesizer.
@@ -312,6 +406,7 @@ impl Reader {
         self.stop_preview();
         self.cancel_audio();
         self.pending = None;
+        self.direction = None;
         self.pause_on_load = false;
         self.moving = None;
         self.player.stop();
@@ -338,7 +433,7 @@ impl Reader {
             return;
         }
         self.error.clear();
-        if self.page.read_error.is_some() {
+        if self.page.read_error.is_some() && !self.page.scan_failed {
             self.request(
                 self.page.path.clone(),
                 Position {
@@ -350,18 +445,7 @@ impl Reader {
             return;
         }
         if self.page.phrases.is_empty() {
-            if self.page.index + 1 < self.page.count {
-                self.load_section(
-                    self.page.path.clone(),
-                    Position {
-                        page: self.page.index + 1,
-                        phrase: 0,
-                    },
-                    true,
-                );
-            } else {
-                self.status = "End of book".into();
-            }
+            self.play_from(self.page.index + 1);
             return;
         }
         match self.player.mode() {
@@ -380,7 +464,8 @@ impl Reader {
                 }
             }
             Mode::Ended if self.page.index > 0 => {
-                self.request(self.page.path.clone(), Position::default(), true)
+                self.close_panel();
+                self.play_from(0);
             }
             _ => {
                 self.player.play();
@@ -406,18 +491,11 @@ impl Reader {
         if forward && i + 1 < self.page.phrases.len() {
             self.seek(i + 1);
         } else if forward {
-            self.go(self.page.index + 1);
+            self.turn(Direction::Forward);
         } else if i > 0 {
             self.seek(i - 1);
-        } else if self.page.index > 0 {
-            self.request(
-                self.page.path.clone(),
-                Position {
-                    page: self.page.index - 1,
-                    phrase: usize::MAX,
-                },
-                self.playing(),
-            );
+        } else {
+            self.turn_to(Direction::Backward, usize::MAX);
         }
     }
     fn finished(&mut self, id: u64) {
@@ -431,20 +509,7 @@ impl Reader {
         }
         self.player.finished(id);
         match self.player.mode() {
-            Mode::Ended if self.page.index + 1 < self.page.count => self.load_section(
-                self.page.path.clone(),
-                Position {
-                    page: self.page.index + 1,
-                    phrase: 0,
-                },
-                true,
-            ),
-            Mode::Ended => {
-                self.status = "Finished".into();
-                self.lib.remember(&self.page, 0);
-                self.lib.books[0].pos = Position::default();
-                self.save();
-            }
+            Mode::Ended => self.play_from(self.page.index + 1),
             Mode::Playing => {
                 self.remember();
                 self.speak();
@@ -520,7 +585,7 @@ impl Reader {
             Key::Command('o') => self.dialog(tx),
             Key::Command('l') => self.shelf(tx),
             Key::Command('t') => self.contents(tx),
-            Key::Command('e') => self.export_dialog(tx),
+            Key::Command('e') => self.export_audiobook(tx),
             Key::Command('u') => self.audiobook_options(),
             Key::Command('j') => self.return_to_place(),
             Key::Command('g') if !self.browse.hits.is_empty() => self.show_results(tx),
@@ -564,6 +629,7 @@ impl Reader {
                 Ok(page) => self.loaded(page, pending),
                 Err(e) => {
                     self.status.clear();
+                    self.direction = None;
                     self.pause_on_load = false;
                     self.moving = None;
                     self.error = format!("{e:#}");

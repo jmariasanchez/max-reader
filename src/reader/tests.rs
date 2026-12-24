@@ -5,6 +5,7 @@ use zip::{ZipWriter, write::SimpleFileOptions};
 
 mod accessibility;
 mod audiobook;
+mod paging;
 mod soak;
 
 #[test]

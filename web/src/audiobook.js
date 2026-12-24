@@ -2,10 +2,9 @@ import { narration } from './output.js'
 import { writeWave } from './wave.js'
 import { draft, finishDraft, forgetTimeline } from './store.js'
 
-// Normal playback stops at a blank scan. Book export may cross one only after
-// the user has seen the affected pages and explicitly allowed skipping them.
-export function* bookPassages(entries, lang, skipEmpty) {
-  let next = 0
+// Playback and export use the same passage positions, even across blank scans.
+export function* bookPassages(entries, lang, skipEmpty, start = 0) {
+  let next = start
   while (next < entries.length) {
     if (!entries[next].text) {
       if (!skipEmpty) throw Error('A page has no text. Run OCR first or confirm skipping it.')

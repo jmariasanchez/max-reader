@@ -93,7 +93,7 @@ pub(super) fn shelf(s: &Reader, p: Ink) -> El {
         list = list.child(
             label(
                 if s.lib.books.is_empty() {
-                    "Open a PDF or EPUB to start your library."
+                    "Add a PDF or EPUB to start your library."
                 } else {
                     "No books found. Try another title or file name."
                 },

@@ -93,9 +93,13 @@ impl Book {
         let index = index.min(self.count() - 1);
         // A bad chapter or an uncached scan offline should not lock out the book.
         // CLI extraction uses section() directly and still reports a hard error.
-        let (phrases, read_error) = match self.passages(index, true) {
-            Ok(parts) => (parts, None),
-            Err(e) => (Vec::new(), Some(format!("{e:#}"))),
+        let (phrases, read_error, scan_failed) = match self.passages(index, true) {
+            Ok(parts) => (parts, None, false),
+            Err(e) => (
+                Vec::new(),
+                Some(format!("{e:#}")),
+                matches!(self, Self::Pdf(_)) && !e.is::<crate::pdf::OcrUnavailable>(),
+            ),
         };
         let (title, label, kind) = match self {
             Self::Sample => (
@@ -120,6 +124,7 @@ impl Book {
             words_left: remaining_words(&phrases),
             phrases,
             read_error,
+            scan_failed,
         })
     }
 }
@@ -133,6 +138,7 @@ pub struct Page {
     pub count: usize,
     pub phrases: Vec<String>,
     pub read_error: Option<String>,
+    pub scan_failed: bool,
     words_left: Vec<u32>,
 }
 

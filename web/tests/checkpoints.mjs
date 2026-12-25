@@ -18,7 +18,7 @@ try {
       const page = await ctx.newPage()
       await page.goto('http://127.0.0.1:' + server.address().port)
       const result = await page.evaluate(async () => {
-        const { savedAudio, saveAudio, discardDraft } = await import('/audiobook.js')
+        const { savedAudio, saveAudio, discardDraft, bookPassages } = await import('/audiobook.js')
         const { draft, timeline, chunk } = await import('/store.js')
         const rows = Array.from({ length: 19 }, (_, position) => ({ text: String(position), position, end: position, section: position >> 2 }))
         const config = { key: 'a', label: 'Test', revision: '1' }
@@ -47,12 +47,16 @@ try {
         const track = await timeline('book'), repeats = calls
         await reject(() => render(rows, config, ({ position }) => { if (position === 10) controller.abort() }), /AbortError/)
         await discardDraft('book', final, (await draft('book')).token)
-        return { checkpoint: partial.count, pending: pending.count, resumed, repeats,
+        const pdf = rows.slice(0, 10).map((row, i) => ({ ...row, text: i === 7 ? 'inter-' : i === 8 ? 'national.' : row.text }))
+        calls = 0
+        await saveAudio('pdf', null, voice, bookPassages(pdf, 'en', true, 0, true), new AbortController().signal, null, config)
+        const joined = await timeline('pdf')
+        return { joined: [calls, joined.cues.length, joined.cues[8].start], checkpoint: partial.count, pending: pending.count, resumed, repeats,
           preserved: old.size === first.size && before.cues.length === 1, final: final.size,
           last: track.cues.at(-1).start, cleared: !await draft('book') && !await chunk('book', 0),
           saved: (await timeline('book')).modified === final.lastModified }
       })
-      assert.deepEqual(result, { checkpoint: 8, pending: 19, resumed: 11, repeats: 0, preserved: true,
+      assert.deepEqual(result, { joined: [9, 10, 7 * 17000 + 17000 * 6 / 15], checkpoint: 8, pending: 19, resumed: 11, repeats: 0, preserved: true,
         final: 646044, last: 306000, cleared: true, saved: true })
       console.log(name, 'checkpoint, conflicts, atomic replacement, finalization retry and discard OK')
     } finally { await ctx.close() }

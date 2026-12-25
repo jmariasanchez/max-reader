@@ -1,15 +1,20 @@
 use anyhow::{Context, Result, ensure};
 use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
     ffi::{CStr, CString, c_char, c_void},
     os::unix::ffi::OsStrExt,
     path::Path,
     ptr::{self, NonNull},
 };
 
+mod layout;
 mod ocr;
 mod outline;
+mod stitch;
 
 pub use ocr::{ocr_cached, prepare_ocr};
+pub use stitch::{stitch, unfinished};
 
 /// Batch callers can distinguish missing models from a single unreadable page.
 #[derive(Debug)]
@@ -52,6 +57,8 @@ pub struct Pdf {
     doc: NonNull<c_void>,
     count: usize,
     title: Option<String>,
+    margins: RefCell<HashMap<usize, HashSet<String>>>,
+    next_scan: Option<(usize, layout::Page)>,
     engine: Option<Box<qppocr::Engine>>,
 }
 
@@ -74,6 +81,8 @@ impl Pdf {
             doc,
             count,
             title,
+            margins: RefCell::default(),
+            next_scan: None,
             engine: None,
         })
     }
@@ -86,16 +95,78 @@ impl Pdf {
     pub fn title(&self) -> Option<&str> {
         self.title.as_deref()
     }
-    pub fn embedded_text(&self, index: usize) -> Result<String> {
+    fn embedded_page(&self, index: usize) -> Result<layout::Page> {
         ensure!(index < self.count, "PDF page index {index} out of range");
-        unsafe { take_string(reader_text(self.doc.as_ptr(), index)) }
-            .context("Cannot read PDF page")
+        let json = unsafe { take_string(reader_text(self.doc.as_ptr(), index)) }
+            .context("Cannot read PDF page")?;
+        serde_json::from_str(&json).context("Invalid PDF page layout")
+    }
+
+    fn narration(&self, index: usize, page: layout::Page) -> String {
+        // Include odd/even running heads on direct jumps without scanning the book.
+        // Never start OCR for another page. Scans contribute as they are read.
+        let mut margins = self.margins.borrow_mut();
+        margins.retain(|i, _| i.abs_diff(index) <= 2);
+        let keys = page.signatures();
+        if !keys.is_empty() {
+            for i in index.saturating_sub(2)..self.count.min(index + 3) {
+                if i != index {
+                    margins.entry(i).or_insert_with(|| {
+                        self.embedded_page(i)
+                            .map(|p| p.signatures())
+                            .unwrap_or_default()
+                    });
+                }
+            }
+        }
+        margins.insert(index, keys);
+        page.narration(index, |key| {
+            margins
+                .iter()
+                .any(|(&i, keys)| i != index && keys.contains(key))
+        })
+    }
+
+    pub fn embedded_text(&self, index: usize) -> Result<String> {
+        Ok(self.narration(index, self.embedded_page(index)?))
     }
     pub fn text(&mut self, index: usize) -> Result<String> {
-        let text = self.embedded_text(index)?;
-        if !text.trim().is_empty() {
-            return Ok(text);
+        self.reading_text(index, index)
+    }
+
+    pub(crate) fn reading_text(&mut self, index: usize, last: usize) -> Result<String> {
+        let page = self.embedded_page(index)?;
+        // A suppressed folio alone must not trigger a scan or reappear through OCR.
+        if !page.text.trim().is_empty() || !page.fields.is_empty() {
+            return Ok(self.narration(index, page));
         }
+        let scan = match self.next_scan.take() {
+            Some((i, page)) if i == index => page,
+            _ => self.scan(index)?,
+        };
+        // The first scan's footer might otherwise be spoken before the second
+        // scan establishes that it repeats. Never look outside an export range.
+        if index < last
+            && scan.signatures().iter().any(|key| {
+                key.starts_with("b:")
+                    && !self.margins.borrow().iter().any(|(&i, keys)| {
+                        i != index && i.abs_diff(index) <= 2 && keys.contains(key)
+                    })
+            })
+            && let Ok(next) = self.embedded_page(index + 1)
+            && next.text.trim().is_empty()
+            && next.fields.is_empty()
+            && let Ok(next) = self.scan(index + 1)
+        {
+            self.margins
+                .borrow_mut()
+                .insert(index + 1, next.signatures());
+            self.next_scan = Some((index + 1, next));
+        }
+        Ok(self.narration(index, scan))
+    }
+
+    fn scan(&mut self, index: usize) -> Result<layout::Page> {
         const LIMIT: usize = 2048;
         let mut pixels = vec![0; LIMIT * LIMIT * 4];
         let (mut w, mut h) = (0, 0);
@@ -116,7 +187,7 @@ impl Pdf {
         let n = (w * h) as usize;
         // The renderer paints opaque white first. A blank sheet needs no scan engine.
         if pixels[..n * 4].iter().all(|&channel| channel == 255) {
-            return Ok(String::new());
+            return Ok(layout::Page::default());
         }
         for i in 0..n {
             pixels.copy_within(i * 4..i * 4 + 3, i * 3);
@@ -130,12 +201,7 @@ impl Pdf {
                 .insert(Box::new(ocr::load().context(OcrUnavailable)?)),
         };
         let result = engine.run(&image).context("PDF OCR failed")?;
-        Ok(result
-            .lines
-            .into_iter()
-            .map(|l| l.text)
-            .collect::<Vec<_>>()
-            .join("\n"))
+        Ok(ocr::page(result, w, h))
     }
 }
 

@@ -207,6 +207,7 @@ impl Reader {
             match event {
                 Event::Status(_, message) => self.status = message,
                 Event::Started(i) => self.status = format!("Previewing {}", VOICES[i as usize]),
+                Event::PageTurn(_) => (),
                 Event::Finished(_) => self.stop_preview(),
                 Event::Error(_, e) => {
                     self.stop_preview();

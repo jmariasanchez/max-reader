@@ -1,3 +1,5 @@
+import { passageStream, writeWave } from './wave.js'
+
 // Keep bookmark and search IDs stable. Only speech groups abbreviation
 // fragments, and never across paragraph or page boundaries.
 export function* narration(entries, start, lang) {
@@ -67,14 +69,16 @@ export class Output {
     }
     try {
       let queued = 0
-      for (const { position, text, end } of passages) {
+      const stream = passageStream(engine, signal)
+      for (const passage of passages) {
+        const { position, end } = passage
         // Flush the previous tempo window even when shorter than its lookahead.
         if (queued) node.port.postMessage({ boundary: position })
         // Don't generate an entire book while the audio context is paused.
         await wait(() => queued <= rendered + 1)
         ends.push(end)
         let frames = 0
-        for await (const pcm of engine.stream(text, { signal })) {
+        for await (const pcm of stream(passage)) {
           check()
           if (!pcm.every(Number.isFinite)) throw Error('Voice returned invalid samples.')
           if (!pcm.length) continue
@@ -98,7 +102,6 @@ export class Output {
 }
 
 export async function exportWave(engine, input, signal, title, report) {
-  const { writeWave } = await import('./wave.js')
   const passages = typeof input === 'string' ? [{ text: input }] : input
   // Quick downloads also work without file storage. Keep only encoded blocks.
   const parts = []

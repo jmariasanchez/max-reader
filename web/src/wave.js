@@ -20,6 +20,40 @@ export function header(samples) {
   return bytes
 }
 
+// Playback and WAV export consume the same original passage boundaries. Buffer
+// only joined utterances, whose exact frame count isn't known until synthesis ends.
+export function passageStream(engine, signal) {
+  let current, remainder
+  return async function* ({ text, speech, part }) {
+    if (part === 1 && speech && speech === current) {
+      yield remainder
+      current = remainder = undefined
+      return
+    }
+    if (!speech || part !== 0) return yield* engine.stream(text, { signal })
+    const chunks = []
+    let frames = 0
+    for await (const pcm of engine.stream(speech.text, { signal })) {
+      signal.throwIfAborted()
+      if (!(pcm instanceof Float32Array) || !pcm.every(Number.isFinite)) throw Error('Invalid audio samples.')
+      chunks.push(pcm.slice())
+      frames += pcm.length
+    }
+    signal.throwIfAborted()
+    if (frames < 2) throw Error('Not enough speech for each passage.')
+    const audio = new Float32Array(frames)
+    let offset = 0
+    for (const chunk of chunks) {
+      audio.set(chunk, offset)
+      offset += chunk.length
+    }
+    const cut = Math.max(1, Math.min(frames - 1, Math.round(frames * speech.ratio)))
+    current = speech
+    remainder = audio.subarray(cut)
+    yield audio.slice(0, cut) // Worklet transfers detach the entire buffer.
+  }
+}
+
 export async function writeWave(writable, engine, passages, signal, report, boundary) {
   const write = async bytes => {
     await writable.write(bytes)
@@ -33,12 +67,14 @@ export async function writeWave(writable, engine, passages, signal, report, boun
     await write(header(0))
     const block = new Uint8Array(256 * 1024), view = new DataView(block.buffer)
     let used = 0, samples = 0, reported = 0, nextReport = 0, last
-    for await (const { text, position, section, end } of passages) {
+    const stream = passageStream(engine, signal)
+    for await (const passage of passages) {
+      const { text, position, section, end } = passage
       signal.throwIfAborted()
       if (typeof text !== 'string' || !text.trim()) throw Error('Empty passage to export.')
       const start = samples
       last = { position, section }
-      for await (const pcm of engine.stream(text, { signal })) {
+      for await (const pcm of stream(passage)) {
         signal.throwIfAborted()
         if (!(pcm instanceof Float32Array)) throw Error('Expected mono Float32 audio samples.')
         if (samples + pcm.length > maxSamples) throw Error('Audio exceeds the standard RIFF WAV size limit (4 GiB).')

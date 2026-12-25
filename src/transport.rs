@@ -84,6 +84,13 @@ impl Transport {
         self.index = index.min(len.saturating_sub(1));
     }
 
+    /// The same speech request is now playing the first passage of this page.
+    pub fn continue_page(&mut self, len: usize) {
+        debug_assert!(len > 0 && matches!(self.mode, Mode::Playing | Mode::Paused));
+        self.len = len;
+        self.index = 0;
+    }
+
     pub fn finished(&mut self, token: u64) {
         if self.mode != Mode::Playing || token != self.token {
             return;

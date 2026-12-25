@@ -93,7 +93,9 @@ MAX_READER_MODEL_DIR="/path/to/checkpoint" target/release/max-reader
 
 ## Large files
 
-A document worker keeps one open book and coalesces superseded requests. EPUB reading indexes the ZIP directory and spine, then inflates the requested HTML item. PDFKit extracts a page at a time. The transcript, contents, search results, library cards and bookmarks build visible rows on demand. Short speech requests (at most 180 UTF-8 bytes) feed a bounded audio queue. Seeking cancels stale audio. The CLI streams extraction by section.
+A document worker keeps one open book and coalesces superseded requests. EPUB reading indexes the ZIP directory and spine, then inflates the requested HTML item. PDFKit extracts a page at a time. The transcript, contents, search results, library cards and bookmarks build visible rows on demand. Short passages (at most 180 UTF-8 bytes each) feed a bounded audio queue. Seeking cancels stale audio. The CLI streams extraction by section.
+
+For PDFs, narration can join the last passage on one page to a lowercase continuation on the next, including recognized scans. The voice reads the pair together. The page turn is estimated from the two fragments' lengths because the voice does not provide word timings. Jumps, bookmarks and single-page exports still use the original page boundaries.
 
 - This is a reflowed text reader, not a facsimile viewer. No DRM bypass, EPUB scripting, web content, page images in the transcript or reconstruction of complex tables. EPUB chapters must be UTF-8 HTML/XHTML, at most 32 MiB each, with bounded markup depth and complexity. A section is limited to 500,000 passages. Chapters correspond to readable linear spine items, not every TOC fragment.
 - Locked PDFs must be unlocked separately. The reader includes visible text and choice fields, excluding passwords and hidden fields. Pages with readable text or a completely white image bypass OCR. See [scan handling and model selection](docs/ocr.md). A damaged chapter or unavailable scan engine can stop narration. Try again or navigate to another section.
@@ -118,7 +120,7 @@ bin=target/release/max-reader
 
 Sections and voice numbers start at 1. `extract` without `-s` reads the entire book. `export` streams one section (default 1) passage by passage into a new mono 24 kHz, 16-bit PCM WAV, never overwriting an existing file. It does not play sound. Allow about 173 MB per hour. The RIFF size limit is just under 4 GiB of samples.
 
-`audiobook` defaults to the first through last section. Omit `--to` to continue to the end. It processes one section at a time, runs OCR on scanned PDF pages, and streams 24 kHz mono AAC through macOS AudioToolbox with a target of 64 kbps (roughly 29 MB per hour). It uses no intermediate WAV. The file is continuous, with a short pause between sections, not a chapter-indexed M4B.
+`audiobook` defaults to the first through last section. Omit `--to` to continue to the end. It runs OCR on scanned PDF pages and streams 24 kHz mono AAC through macOS AudioToolbox with a target of 64 kbps (roughly 29 MB per hour). It uses no intermediate WAV. The file is continuous, not a chapter-indexed M4B. It inserts a short pause between sections except where a sentence continues across two selected PDF pages.
 
 ## Verification
 

@@ -74,6 +74,8 @@ pub struct Reader {
     remaining: u64,
     store: Option<PathBuf>,
     loader: Loader,
+    looking_ahead: bool,
+    next_page: Option<Page>,
     pending: Option<Pending>,
     direction: Option<Direction>,
     pause_on_load: bool,
@@ -116,6 +118,8 @@ impl Reader {
             remaining: 0,
             store: None,
             loader: Loader::spawn(),
+            looking_ahead: false,
+            next_page: None,
             pending: None,
             direction: None,
             pause_on_load: false,
@@ -399,6 +403,8 @@ impl Reader {
     }
     fn cancel_audio(&mut self) {
         self.speech.stop();
+        self.looking_ahead = false;
+        self.next_page = None;
         self.active = None;
         self.drained = None;
         self.status.clear();
@@ -416,15 +422,43 @@ impl Reader {
         if self.player.mode() != Mode::Playing {
             return;
         }
-        let token = self.player.token();
-        self.active = Some(token);
-        self.speech.play(
-            token,
-            self.page.phrases[self.player.index()].clone(),
+        self.active = Some(self.player.token());
+        self.reveal = true;
+        // Look ahead only during narration. Opening or searching a digital
+        // page must not trigger OCR on a neighboring scan.
+        let index = self.player.index();
+        if self.page.can_continue(index)
+            && self
+                .loader
+                .request(self.page.path.clone(), self.page.index + 1)
+                .is_ok()
+        {
+            self.looking_ahead = true;
+            return;
+        }
+        self.start_phrase();
+    }
+    fn start_phrase(&mut self) {
+        let (text, turn) = self
+            .page
+            .speech(self.player.index(), self.next_page.as_ref());
+        self.speech.play_with_turn(
+            self.player.token(),
+            text,
             self.lib.voice,
             self.lib.speed as f32 / 100.,
+            turn,
         );
+    }
+    fn continue_page(&mut self) {
+        let Some(page) = self.next_page.take() else {
+            return;
+        };
+        self.player.continue_page(page.phrases.len());
+        self.jump = TextEdit::new((page.index + 1).to_string());
+        self.page = Arc::new(page);
         self.reveal = true;
+        self.remember();
     }
     pub fn toggle(&mut self) {
         self.stop_preview();
@@ -510,6 +544,16 @@ impl Reader {
         }
         self.player.finished(id);
         match self.player.mode() {
+            Mode::Ended if let Some(page) = self.next_page.take() => {
+                self.direction = Some(Direction::Forward);
+                self.loaded(
+                    page,
+                    Pending {
+                        phrase: 0,
+                        autoplay: true,
+                    },
+                );
+            }
             Mode::Ended => self.play_from(self.page.index + 1),
             Mode::Playing => {
                 self.remember();
@@ -629,6 +673,15 @@ impl Reader {
         }
         changed |= self.preview_updates();
         changed |= self.browse.poll(self.page.count);
+        if self.looking_ahead
+            && self.player.mode() == Mode::Playing
+            && let Some(result) = self.loader.poll()
+        {
+            self.looking_ahead = false;
+            self.next_page = result.ok();
+            self.start_phrase();
+            changed = true;
+        }
         if self.browse.running()
             || (self.audio.running() && !self.audio.needs_download())
             || self.preview.is_some()
@@ -655,6 +708,7 @@ impl Reader {
             match event {
                 Event::Status(id, v) if Some(id) == self.active => self.status = v,
                 Event::Started(id) if Some(id) == self.active => self.status.clear(),
+                Event::PageTurn(id) if Some(id) == self.active => self.continue_page(),
                 Event::Finished(id) if Some(id) == self.active => self.finished(id),
                 Event::Error(id, e) if Some(id) == self.active => {
                     self.stop();

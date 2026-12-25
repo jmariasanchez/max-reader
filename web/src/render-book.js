@@ -17,7 +17,8 @@ export async function renderBook(id, handle, engine, passages, signal, report, o
   while (true) {
     signal.throwIfAborted()
     const batch = []
-    while (batch.length < 8) {
+    // Checkpoint only complete utterances so resume never regenerates half a join.
+    while (batch.length < 8 || batch.at(-1).part === 0) {
       const item = iterator.next()
       if (item.done) break
       batch.push(item.value)

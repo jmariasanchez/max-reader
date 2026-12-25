@@ -105,9 +105,9 @@ drawer.addEventListener('click', e => { if (e.clientX < drawer.getBoundingClient
 // A single passage coordinate space drives seeking, speech, search and history.
 function layout(doc, scans, legacy = false) {
   const rows = [], offsets = []
-  doc.sections.forEach(({ text, originalText }, section) => {
+  doc.sections.forEach(({ text, originalText, previousText }, section) => {
     offsets.push(rows.length)
-    if (legacy && originalText != null) text = originalText
+    if (legacy) text = (!legacy.includesFields ? originalText : null) ?? previousText ?? text
     const paragraphs = (scans[section] || text).split(/\n+/)
     paragraphs.forEach((line, paragraph) => {
       if (!line.trim()) return
@@ -151,13 +151,16 @@ async function openBook(file, id) {
     const previous = await get('books', id).catch(e => { message(e.message, true) })
     let record = previous || { id, title: doc.title, bookmarks: [], history: [], position: 0, scans: {} }
     const built = layout(doc, record.scans)
-    // Saved passage numbers and audio cues predate form-field extraction.
-    if (!record.includesFields && doc.sections.some(s => s.originalText != null)) {
+    // Old passage numbers and audio cues may predate fields or PDF layout.
+    const fields = doc.sections.some(s => s.originalText != null)
+    const reordered = doc.sections.some(s => s.previousText != null)
+    if ((!record.includesFields && fields) || (!record.pdfLayout && reordered)) {
       if (previous) {
-        const old = layout(doc, record.scans, true)
+        const old = layout(doc, record.scans, previous)
         record = remapPositions(record, old.rows, old.offsets, built)
       }
-      record.includesFields = true
+      record.includesFields = fields
+      record.pdfLayout = reordered
     }
     if (file && !previous) await put('files', id, file)
     stop()
@@ -433,7 +436,7 @@ function selection() {
   return { model: selected(), lang: $('language').value, quant: $('quant').value,
     voice: $('speaker').value, consent: $('consent').checked, local: [...$('weights').files], offline }
 }
-const textRevision = () => (meta.includesFields ? 'fields:' : 'layout1:') + (meta.scanRevision || 'original')
+const textRevision = () => (meta.pdfLayout ? 'pdf2:' : meta.includesFields ? 'fields:' : 'layout1:') + (meta.scanRevision || 'original')
 function voiceKey({ model, quant, lang, voice }) {
   return JSON.stringify([meta.id, textRevision(), model.repo, model.revision, model.runtime.version, quant, lang, voice])
 }
@@ -853,7 +856,7 @@ async function start(kind) {
     if (kind === 'save') {
       message('Selected voice verified and saved.', false, 2500)
     } else if (kind === 'book') {
-      const passages = bookPassages(entries, config.lang, true)
+      const passages = bookPassages(entries, config.lang, true, 0, !!book.render)
       const label = config.voice
       const file = await saveAudio(meta.id, audioCopy, engine, passages, signal, ({ section, position, assembled }) => {
         if (signal.aborted) return
@@ -874,7 +877,7 @@ async function start(kind) {
       if (!signal.aborted) message('WAV ready.', false, 2000)
     } else {
       const preview = kind === 'preview'
-      const passages = preview ? [{ text: examples[config.lang] }] : bookPassages(entries, config.lang, true, meta.position)
+      const passages = preview ? [{ text: examples[config.lang] }] : bookPassages(entries, config.lang, true, meta.position, !!book.render)
       await output.play(engine, passages, signal, (position, last) => {
         if (signal.aborted) return
         backend()
@@ -1006,6 +1009,8 @@ async function scan(kind) {
   const { signal } = controller
   const report = text => { if (!signal.aborted && job === controller) message(kind === 'quick' ? 'Reading this page…' : text) }
   const changes = {}
+  const scanMargins = { ...meta.scanMargins }
+  const scanLayout = index => (text, lines) => doc.scanText(index, text, lines, scanMargins)
   let fallbackPages = 0, recovered = 0
   const fallback = count => { fallbackPages++; recovered += count }
   const note = () => fallbackPages ? ` Indra OCR fallback · ${fallbackPages} ${fallbackPages === 1 ? 'page' : 'pages'} · ${recovered} ${recovered === 1 ? 'line' : 'lines'} recovered.` : ''
@@ -1030,7 +1035,7 @@ async function scan(kind) {
             await doc.render(n - 1, canvas)
             signal.throwIfAborted()
           }
-          const text = await recognizeTiny(canvas, progress, offline, signal, fullFiles, fallback)
+          const text = await recognizeTiny(canvas, progress, offline, signal, fullFiles, fallback, scanLayout(n - 1))
           if (text.trim()) changes[n - 1] = text
         }
         complete = !signal.aborted
@@ -1041,7 +1046,7 @@ async function scan(kind) {
     } else {
       const { recognize } = await import('./ocr.js')
       signal.throwIfAborted()
-      const text = await recognize(canvas, report, offline)
+      const text = await recognize(canvas, report, offline, scanLayout(view))
       if (!text.trim()) throw Error('No readable English text detected.')
       changes[view] = text
     }
@@ -1053,7 +1058,9 @@ async function scan(kind) {
     job = null
     savingScans = true
     message('Saving text…')
-    await saveScans({ ...meta.scans, ...changes })
+    const scans = { ...meta.scans, ...changes }
+    doc.suppressScanEdges(scans, scanMargins, changes)
+    await saveScans(scans, scanMargins)
     const total = to - from + 1
     const summary = `OCR saved for ${count} of ${total} pages.` + (count < total ? ' Blank results left unchanged.' : '')
     if (kind === 'quick') message('Page ready to read.', false, 1800)
@@ -1070,9 +1077,9 @@ async function scan(kind) {
   }
 }
 
-async function saveScans(scans) {
+async function saveScans(scans, scanMargins) {
   const built = layout(book, scans)
-  const record = { ...remapPositions(meta, entries, starts, built), scans, scanRevision: crypto.randomUUID(), updated: Date.now() }
+  const record = { ...remapPositions(meta, entries, starts, built), scans, scanMargins, scanRevision: crypto.randomUUID(), updated: Date.now() }
   await put('books', record.id, record)
   replay.clear()
   resetBookAudio()

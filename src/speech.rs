@@ -72,6 +72,7 @@ pub fn model_name(voice: usize) -> &'static str {
 pub enum Event {
     Status(u64, String),
     Started(u64),
+    PageTurn(u64),
     Finished(u64),
     Error(u64, String),
 }
@@ -107,6 +108,7 @@ impl Control {
 struct Request {
     token: u64,
     text: String,
+    turn: Option<f64>,
     voice: usize,
     speed: f32,
     control: Arc<Mutex<Control>>,
@@ -273,6 +275,16 @@ impl Speech {
         Self::default()
     }
     pub fn play(&mut self, token: u64, text: String, voice: usize, speed: f32) {
+        self.play_with_turn(token, text, voice, speed, None);
+    }
+    pub fn play_with_turn(
+        &mut self,
+        token: u64,
+        text: String,
+        voice: usize,
+        speed: f32,
+        turn: Option<f64>,
+    ) {
         self.stop();
         // Dropping the old receiver suppresses late replies even if a token is reused.
         let (tx, events) = mpsc::channel();
@@ -285,6 +297,7 @@ impl Speech {
         let req = Request {
             token,
             text,
+            turn,
             voice,
             speed,
             control,
@@ -398,7 +411,7 @@ fn playback(
     };
     let mut open = Some(open);
     let mut sink: Option<Arc<Sink>> = None;
-    engine.render(req, |rate, data| {
+    let mut enqueue = |rate, data: Vec<f32>| {
         check()?;
         if let Some(open) = open.take() {
             let player = Arc::new(open()?);
@@ -416,7 +429,29 @@ fn playback(
         ensure!(!control.stopped, "Speech cancelled");
         player.append(SamplesBuffer::new(1, rate, data));
         Ok(())
-    })?;
+    };
+    // Only a joined pair needs its duration up front. The voice supplies no
+    // word timings, so map the text fraction onto the speed-adjusted PCM.
+    if let Some(fraction) = req.turn {
+        let mut pcm = Vec::new();
+        let mut rate = 0;
+        engine.render(req, |hz, chunk| {
+            check()?;
+            rate = hz;
+            pcm.extend(chunk);
+            Ok(())
+        })?;
+        let turn = Duration::from_secs_f64(pcm.len() as f64 / f64::from(rate) * fraction);
+        enqueue(rate, pcm)?;
+        let player = sink.as_ref().unwrap();
+        while !player.empty() && player.get_pos() < turn {
+            check()?;
+            thread::sleep(Duration::from_millis(10));
+        }
+        req.emit(Event::PageTurn(req.token));
+    } else {
+        engine.render(req, enqueue)?;
+    }
     while !sink.as_ref().unwrap().empty() {
         check()?;
         thread::sleep(Duration::from_millis(10))
@@ -460,6 +495,7 @@ mod tests {
             let req = Request {
                 token: 0,
                 text: text.into(),
+                turn: None,
                 voice,
                 speed: 1.,
                 control: Arc::default(),
@@ -561,6 +597,7 @@ mod tests {
             let req = Request {
                 token: 0,
                 text: "Can we start again?".into(),
+                turn: None,
                 voice,
                 speed: 1.,
                 control: Arc::default(),

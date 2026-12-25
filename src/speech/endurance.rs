@@ -18,6 +18,7 @@ fn silent_playback() -> Result<()> {
         let (tx, rx) = mpsc::channel();
         let req = Request {
             token: count as u64,
+            turn: None,
             voice: (count + count / phrases.len()) % OPEN_VOICES,
             text: phrases[count % phrases.len()].clone(),
             speed: [1., 1.25, 0.75, 2., 0.5, 2.5][count % 6],
@@ -114,6 +115,7 @@ fn muted_output() -> Result<()> {
     output.log_on_drop(false);
     let req = Request {
         token: 1,
+        turn: None,
         voice: 0,
         text: "A gull turned in the light above the stern.".into(),
         speed: 1.25,

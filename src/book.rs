@@ -88,19 +88,27 @@ impl Book {
         }
     }
 
+    pub(crate) fn reading_passages(&mut self, index: usize, last: usize) -> Result<Vec<String>> {
+        match self {
+            Self::Pdf(pdf) => phrases(&pdf.reading_text(index, last)?),
+            _ => self.passages(index, true),
+        }
+    }
+
     pub fn page(&mut self, path: Option<PathBuf>, index: usize) -> Result<Page> {
         ensure!(self.count() > 0, "No readable sections");
         let index = index.min(self.count() - 1);
         // A bad chapter or an uncached scan offline should not lock out the book.
         // CLI extraction uses section() directly and still reports a hard error.
-        let (phrases, read_error, scan_failed) = match self.passages(index, true) {
-            Ok(parts) => (parts, None, false),
-            Err(e) => (
-                Vec::new(),
-                Some(format!("{e:#}")),
-                matches!(self, Self::Pdf(_)) && !e.is::<crate::pdf::OcrUnavailable>(),
-            ),
-        };
+        let (phrases, read_error, scan_failed) =
+            match self.reading_passages(index, self.count() - 1) {
+                Ok(parts) => (parts, None, false),
+                Err(e) => (
+                    Vec::new(),
+                    Some(format!("{e:#}")),
+                    matches!(self, Self::Pdf(_)) && !e.is::<crate::pdf::OcrUnavailable>(),
+                ),
+            };
         let (title, label, kind) = match self {
             Self::Sample => (
                 Some("The Night Ferry"),
@@ -155,6 +163,30 @@ fn remaining_words(parts: &[String]) -> Vec<u32> {
 }
 
 impl Page {
+    pub fn can_continue(&self, index: usize) -> bool {
+        self.kind == "PDF"
+            && self.index + 1 < self.count
+            && index + 1 == self.phrases.len()
+            && crate::pdf::unfinished(&self.phrases[index])
+    }
+
+    /// Narration text and the estimated page turn as a fraction of its audio.
+    pub fn speech(&self, index: usize, next: Option<&Self>) -> (String, Option<f64>) {
+        let left = &self.phrases[index];
+        if let Some(next) = next
+            && self.can_continue(index)
+            && next.index == self.index + 1
+            && next.path == self.path
+            && next.kind == "PDF"
+            && let Some(right) = next.phrases.first()
+            && let Some(text) = crate::pdf::stitch(left, right)
+        {
+            let a = left.chars().count() as f64;
+            return (text, Some(a / (a + right.chars().count() as f64)));
+        }
+        (left.clone(), None)
+    }
+
     /// Estimate from the start of this passage, at 155 English words per minute.
     pub fn seconds_left(&self, phrase: usize, speed_percent: u16) -> u64 {
         let words = self.words_left.get(phrase).copied().unwrap_or_default();

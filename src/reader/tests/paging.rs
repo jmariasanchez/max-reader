@@ -1,6 +1,33 @@
 use super::*;
 
 #[test]
+fn stitched_turn_keeps_audio_token_and_original_bookmark_coordinates() {
+    let mut s = Reader::sample();
+    let mut page = Page::sample();
+    page.index = 1;
+    page.kind = "PDF";
+    page.phrases = vec!["other shore.".into(), "The end.".into()];
+    s.next_page = Some(page);
+    s.player.seek(s.page.phrases.len() - 1);
+    s.player.play();
+    let token = s.player.token();
+    s.player.pause();
+    s.continue_page();
+    assert_eq!((s.page.index, s.player.index()), (1, 0));
+    assert_eq!(s.player.token(), token);
+    assert!(s.paused());
+    s.bookmark();
+    assert_eq!(s.lib.books[0].marks, [Position { page: 1, phrase: 0 }]);
+    s.player.play();
+    s.player.finished(token);
+    assert_eq!(s.player.index(), 1);
+    s.looking_ahead = true;
+    s.next_page = Some(Page::sample());
+    s.stop();
+    assert!(!s.looking_ahead && s.next_page.is_none());
+}
+
+#[test]
 fn failed_scan_is_skipped_on_turn_but_available_for_retry_on_an_exact_jump() {
     let mut rt = ui((650., 510.));
     let failed = || {

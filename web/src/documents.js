@@ -68,6 +68,135 @@ async function pdfFieldText(page, items, text) {
   return lines.join('\n')
 }
 
+// Coordinates are fractions of the displayed page, y down to the line center.
+function pdfLines(page, items) {
+  const viewport = page.getViewport({ scale: 1 })
+  const { width, height } = viewport
+  const lines = []
+  let last, space = false
+  for (const item of items) {
+    const text = clean(item.str)
+    if (!text.trim()) {
+      space ||= !!text
+      continue
+    }
+    const [a, b, , , x, y] = item.transform
+    const [start, baseline] = viewport.convertToViewportPoint(x, y)
+    const [dx, dy] = viewport.convertToViewportPoint(x + a, y + b)
+    // Keep the original stream for vertical or otherwise unusable text layers.
+    if (!(dx > start && Math.abs(dy - baseline) < .1 * (dx - start) && item.height > 0)) return []
+    const h = item.height * viewport.userUnit
+    const left = start / width, right = (start + item.width * viewport.userUnit) / width
+    const gap = last && (left - last.right) * width
+    // Ignore the width of synthetic spaces: PDF.js may put one across a gutter.
+    if (last && Math.abs(last.baseline - baseline) < h * .35 && gap >= -h * .5 && gap < Math.max(width * .02, h)) {
+      last.text += (space || gap > h * .15 ? ' ' : '') + text
+      last.right = Math.max(last.right, right)
+    } else {
+      last = { text, left, right, baseline, y: (baseline - .35 * h) / height, height: h / height }
+      lines.push(last)
+    }
+    space = false
+  }
+  return lines
+}
+
+function side(line, gutter) {
+  if (line.y < .06 || line.y > .94) return 0
+  return line.right <= gutter - .01 ? -1 : line.left >= gutter + .01 ? 1 : 0
+}
+
+// A spanning title, abstract or caption separates independently ordered bands.
+// Score only bands with at least two overlapping rows on each side.
+function columnBands(sorted, gutter, output) {
+  let score = 0, start = 0
+  for (let i = 0; i <= sorted.length; i++) {
+    if (i < sorted.length && side(sorted[i], gutter)) continue
+    const left = [], right = []
+    for (let j = start; j < i; j++) {
+      const line = sorted[j], stack = line.left > gutter ? right : left
+      if (!stack.length || line.y - stack.at(-1).y > line.height * .5) stack.push(line)
+    }
+    const band = output && sorted.slice(start, i)
+    if (left.length >= 2 && right.length >= 2 &&
+      Math.max(left[0].y, right[0].y) < Math.min(left.at(-1).y, right.at(-1).y)) {
+      score += Math.min(left.length, right.length)
+      band?.sort((a, b) => side(a, gutter) - side(b, gutter))
+    }
+    if (output) {
+      for (const line of band) output.push(line)
+      if (i < sorted.length) output.push(sorted[i])
+    }
+    start = i + 1
+  }
+  return score
+}
+
+function marginKey(line) {
+  if ((line.y > .1 && line.y < .9) || line.text.length > 512) return
+  const text = line.text.trim().replace(/\s+/g, ' ').toLowerCase()
+  if (/^[-–—]? *(?:\d{1,6}|page \d{1,6}(?: of \d{1,6})?) *[-–—]?$/.test(text)) return 'folio'
+  // Allow changing folios, but keep short headings like 'Chapter 2' distinct.
+  const title = text.replace(/^[\d |–—-]+|[\d |–—-]+$/g, '')
+  const key = title.includes(' ') || text.includes('|') ? title : text
+  if (key) return (line.y < .5 ? 't:' : 'b:') + key
+}
+
+function repeated(key, index, margins, scanMargins) {
+  for (let i = index - 2; i <= index + 2; i++) {
+    if (i !== index && (margins[i]?.has(key) || scanMargins?.[i]?.has(key))) return true
+  }
+  return false
+}
+
+// A later scan can establish that a previously retained edge line repeats.
+// Check only lines known to have been in the corresponding physical margin.
+function suppressScanEdges(scans, scanMargins, changed) {
+  const affected = new Set()
+  for (const page of Object.keys(changed)) {
+    for (let i = +page - 2; i <= +page + 2; i++) affected.add(i)
+  }
+  for (const i of affected) {
+    if (!scans[i] || !scanMargins[i]?.size) continue
+    const lines = scans[i].split('\n')
+    const keys = new Set(scanMargins[i])
+    const drop = (text, y) => {
+      if (!text) return false
+      const key = marginKey({ text, y })
+      return keys.has('pending:' + key) && repeated(key, i, scanMargins) && keys.delete('pending:' + key)
+    }
+    if (i) while (drop(lines[0], 0)) lines.shift()
+    while (drop(lines.at(-1), 1)) lines.pop()
+    scanMargins[i] = keys
+    scans[i] = lines.join('\n')
+  }
+}
+
+function pdfNarration(raw, lines, index, margins, scanMargins) {
+  const kept = lines.filter(line => {
+    const key = marginKey(line)
+    if (key === 'folio') return false
+    if (!key || (!index && line.y < .5)) return true
+    return !repeated(key, index, margins, scanMargins)
+  })
+  let ordered = kept
+  if (kept.length >= 4) {
+    const sorted = kept.slice().sort((a, b) => a.y - b.y || a.left - b.left)
+    let best = 0, split
+    for (const step of [0, -1, 1, -2, 2, -3, 3, -4, 4]) {
+      const gutter = .5 + step * .025
+      const score = columnBands(sorted, gutter)
+      if (score > best) { best = score; split = gutter }
+    }
+    if (best) {
+      ordered = []
+      columnBands(sorted, split, ordered)
+    }
+  }
+  if (ordered === kept && kept.length === lines.length) return raw
+  return ordered.map(line => line.text.trim()).join('\n')
+}
+
 async function openPdf(data, fallback) {
   const { getDocument, GlobalWorkerOptions } = await import('/vendor/pdf/pdf.mjs')
   const base = '/vendor/pdf/'
@@ -80,24 +209,46 @@ async function openPdf(data, fallback) {
     const pdf = await task.promise
     const metadata = await pdf.getMetadata().catch(() => null)
     const title = label(metadata?.info.Title) || label(metadata?.metadata?.get('dc:title')) || fallback
-    const sections = []
+    const sections = [], margins = [], pending = []
+    function finishPage() {
+      const { text, fields, lines } = pending.shift()
+      const index = sections.length
+      const body = pdfNarration(text, lines, index, margins)
+      const section = { label: `Page ${index + 1}`, text: [body, fields].filter(Boolean).join('\n') }
+      if (fields) section.originalText = text
+      if (body !== text) section.previousText = [text, fields].filter(Boolean).join('\n')
+      sections.push(section)
+    }
     for (let n = 1; n <= pdf.numPages; n++) {
       // Keep page numbers and outline targets intact if one page cannot be read.
-      let page, text = '', fields = ''
+      let page, text = '', fields = '', lines = []
       try {
         page = await pdf.getPage(n)
         const { items } = await page.getTextContent()
         text = items.map(item => item.str + (item.hasEOL ? '\n' : '')).join('')
         if (metadata?.info.IsAcroFormPresent) fields = await pdfFieldText(page, items, text)
+        lines = pdfLines(page, items)
       } catch (error) {
         if (error.name !== 'UnknownErrorException' && error.name !== 'FormatError') throw error
       } finally { page?.cleanup() }
-      const section = { label: `Page ${n}`, text: clean(text).trim() }
-      if (fields) {
-        section.originalText = section.text
-        section.text = [section.text, fields].filter(Boolean).join('\n')
+      // Two pages of lookahead cover alternating odd/even headers without
+      // retaining a whole book's worth of line boxes.
+      margins.push(new Set(lines.map(marginKey).filter(Boolean)))
+      pending.push({ text: clean(text).trim(), fields, lines })
+      if (pending.length > 2) finishPage()
+    }
+    while (pending.length) finishPage()
+    function scanText(index, text, lines, scanMargins) {
+      if (!lines?.length) return text
+      const body = pdfNarration(text, lines, index, margins, scanMargins)
+      if (body) {
+        const keys = new Set(lines.map(marginKey).filter(Boolean))
+        scanMargins[index] = new Set(keys)
+        for (const key of keys) {
+          if (key !== 'folio' && !repeated(key, index, margins, scanMargins)) scanMargins[index].add('pending:' + key)
+        }
       }
-      sections.push(section)
+      return body
     }
     const outline = await pdfOutline(pdf)
     async function render(index, canvas) {
@@ -113,7 +264,7 @@ async function openPdf(data, fallback) {
         page.cleanup()
       }
     }
-    return { title, sections, outline, render, close: () => task.destroy() }
+    return { title, sections, outline, render, scanText, suppressScanEdges, close: () => task.destroy() }
   } catch (error) {
     await task.destroy()
     if (error.name === 'PasswordException') throw Error('Please unlock this PDF before opening it.')

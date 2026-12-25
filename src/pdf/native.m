@@ -19,8 +19,8 @@ void reader_close(void *ptr) {
     @autoreleasepool { (void)CFBridgingRelease(ptr); }
 }
 
-static NSString *page_text(PDFPage *page) {
-    NSMutableString *text = [NSMutableString stringWithString:page.string ?: @""];
+static NSString *page_fields(PDFPage *page, NSString *raw) {
+    NSMutableString *text = [NSMutableString string];
     NSMutableSet<NSString *> *seen = nil;
     CGRect crop = [page boundsForBox:kPDFDisplayBoxCropBox];
     for (PDFAnnotation *field in page.annotations) {
@@ -41,7 +41,7 @@ static NSString *page_text(PDFPage *page) {
             if (!value.length) continue;
             if (!seen) {
                 seen = [NSMutableSet set];
-                for (NSString *line in [text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+                for (NSString *line in [raw componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
                     [seen addObject:[line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]];
                 }
             }
@@ -54,11 +54,71 @@ static NSString *page_text(PDFPage *page) {
     return text;
 }
 
+static BOOL append_line(NSMutableArray *lines, PDFPage *page, NSString *raw, NSRange range, CGRect crop) {
+    PDFSelection *selection = [page selectionForRange:range];
+    if (!selection) return NO;
+    CGRect box = CGRectIntersection(crop, [selection boundsForPage:page]);
+    if (CGRectIsEmpty(box)) return NO;
+    double left = (CGRectGetMinX(box) - CGRectGetMinX(crop)) / crop.size.width;
+    double right = (CGRectGetMaxX(box) - CGRectGetMinX(crop)) / crop.size.width;
+    double y = (CGRectGetMaxY(crop) - CGRectGetMidY(box)) / crop.size.height;
+    double height = box.size.height / crop.size.height;
+    if (!(0 <= left && left < right && right <= 1 && 0 <= y && y <= 1 && 0 < height && height <= 1)) return NO;
+    [lines addObject:@{@"text": [raw substringWithRange:range], @"left": @(left), @"right": @(right),
+                       @"y": @(y), @"height": @(height)}];
+    return YES;
+}
+
+static NSArray *page_lines(PDFPage *page, NSString *raw) {
+    CGRect crop = [page boundsForBox:kPDFDisplayBoxCropBox];
+    if (page.rotation || CGRectIsEmpty(crop) || page.numberOfCharacters != raw.length) return @[];
+    NSMutableArray *lines = [NSMutableArray array];
+    NSCharacterSet *space = NSCharacterSet.whitespaceCharacterSet;
+    // Unlike selectionForRange:, characterBoundsAtIndex: skips line breaks.
+    NSUInteger next = 0, breaks = 0;
+    while (next < raw.length) {
+        @autoreleasepool {
+            NSUInteger start = next, end;
+            [raw getLineStart:NULL end:&next contentsEnd:&end forRange:NSMakeRange(start, 0)];
+            NSUInteger separators = next - end;
+            while (start < end && [space characterIsMember:[raw characterAtIndex:start]]) start++;
+            while (end > start && [space characterIsMember:[raw characterAtIndex:end - 1]]) end--;
+            // PDFKit may join aligned columns with a single synthetic space.
+            // Probe only the glyphs on either side of each whitespace run.
+            for (NSUInteger pos = start; pos < end;) {
+                NSRange gap = [raw rangeOfCharacterFromSet:space options:0 range:NSMakeRange(pos, end - pos)];
+                if (gap.location == NSNotFound) break;
+                pos = NSMaxRange(gap);
+                while (pos < end && [space characterIsMember:[raw characterAtIndex:pos]]) pos++;
+                CGRect a = [page characterBoundsAtIndex:gap.location - 1 - breaks];
+                CGRect b = [page characterBoundsAtIndex:pos - breaks];
+                if (CGRectIsEmpty(a) || CGRectIsEmpty(b)) continue;
+                CGFloat distance = CGRectGetMinX(b) - CGRectGetMaxX(a);
+                if (distance > MAX(crop.size.width * 0.025, 1.5 * MAX(a.size.height, b.size.height))) {
+                    if (!append_line(lines, page, raw, NSMakeRange(start, gap.location - start), crop)) return @[];
+                    start = pos;
+                }
+            }
+            if (start < end && !append_line(lines, page, raw, NSMakeRange(start, end - start), crop)) return @[];
+            breaks += separators;
+        }
+    }
+    return lines;
+}
+
 char *reader_text(void *ptr, size_t index) {
     @autoreleasepool {
         @try {
             PDFPage *page = [(__bridge PDFDocument *)ptr pageAtIndex:index];
-            return page ? strdup(page_text(page).UTF8String ?: "") : NULL;
+            if (!page) return NULL;
+            NSString *raw = page.string ?: @"";
+            NSArray *lines;
+            @try { lines = page_lines(page, raw); }
+            @catch (NSException *e) { lines = @[]; }
+            NSDictionary *result = @{@"text": raw, @"fields": page_fields(page, raw), @"lines": lines};
+            NSData *data = [NSJSONSerialization dataWithJSONObject:result options:0 error:NULL];
+            NSString *json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+            return json ? strdup(json.UTF8String) : NULL;
         } @catch (NSException *e) { return NULL; }
     }
 }

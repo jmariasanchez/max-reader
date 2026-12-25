@@ -28,7 +28,7 @@ export function releaseTiny({ keepWarm = false } = {}) {
 }
 
 // One PDF page at a time. Termination cancels even a synchronous WASM kernel.
-export async function recognizeTiny(canvas, progress = () => {}, offline = false, signal, fullFiles, onFallback) {
+export async function recognizeTiny(canvas, progress = () => {}, offline = false, signal, fullFiles, onFallback, layout) {
   signal?.throwIfAborted()
   if (active) throw Error('A scan is already running.')
   clearTimeout(idle)
@@ -63,11 +63,11 @@ export async function recognizeTiny(canvas, progress = () => {}, offline = false
           worker.postMessage({ fullFiles })
         } else resolve(data)
       }
-      worker.postMessage({ bitmap, files, full: !!fullFiles }, [bitmap, ...Object.values(files || {})])
+      worker.postMessage({ bitmap, files, full: !!fullFiles, layout: !!layout }, [bitmap, ...Object.values(files || {})])
     })
     worker.onmessage = worker.onerror = null
     if (result.fallback) onFallback?.(result.recovered)
-    return result.text
+    return layout ? layout(result.text, result.lines) : result.text
   } catch (error) {
     releaseTiny()
     throw error

@@ -11,7 +11,7 @@ async function asset(name, offline) {
   return response.arrayBuffer()
 }
 
-export async function recognize(canvas, progress = () => {}, offline = false) {
+export async function recognize(canvas, progress = () => {}, offline = false, layout) {
   const image = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'))
   if (!image) throw new Error('Could not read the page for OCR.')
 
@@ -32,10 +32,10 @@ export async function recognize(canvas, progress = () => {}, offline = false) {
       worker.onmessage = ({ data }) => {
         if (data.error) reject(new Error(`OCR failed: ${data.error}`))
         else if (data.percent != null) progress(`Recognizing text: ${data.percent}%`)
-        else resolve(data.text)
+        else resolve(data)
       }
-      worker.postMessage({ image, wasm, model }, [wasm, model])
-    })
+      worker.postMessage({ image, wasm, model, width: layout && canvas.width, height: canvas.height }, [wasm, model])
+    }).then(data => layout ? layout(data.text, data.lines) : data.text)
   } finally {
     clearTimeout(timer)
     worker?.terminate()

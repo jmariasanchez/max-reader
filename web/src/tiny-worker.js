@@ -193,11 +193,13 @@ function straighten(page, boxes) {
   return ctx.canvas
 }
 
-function prose(boxes) {
+function prose(boxes, page, result) {
   const paragraphs = []
   let prev
   for (const line of boxes.sort((a, b) => a.center - b.center || a.x - b.x)) {
     if (!line.text) continue
+    if (result?.lines) result.lines.push({ text: line.text, left: line.x / page.width,
+      right: (line.x + line.w) / page.width, y: line.center / page.height, height: line.h / page.height })
     const gap = prev && (line.center - prev.center) / prev.h
     if (!prev || gap > 2.1 || gap < .6 || line.x > prev.x + prev.h || prev.w < .7 * line.w) {
       paragraphs.push(line.text)
@@ -285,7 +287,7 @@ async function readWithRetry(page, boxes, reader) {
 async function recognize(original, fallbackBitmap, result) {
   const { page, boxes } = await detectLines(original, detect)
   const weak = await readWithRetry(page, boxes, read)
-  if (!fallbackBitmap || (boxes.length && !weak.length)) return prose(boxes)
+  if (!fallbackBitmap || (boxes.length && !weak.length)) return prose(boxes, page, result)
 
   const model = await loadFull()
   result.fallback = true
@@ -295,12 +297,12 @@ async function recognize(original, fallbackBitmap, result) {
     const fresh = await detectLines(await upright(fallbackBitmap, model.orient), model.detect)
     const missed = await readWithRetry(fresh.page, fresh.boxes, model.read)
     result.recovered = fresh.boxes.length - missed.length
-    if (result.recovered) return prose(fresh.boxes)
+    if (result.recovered) return prose(fresh.boxes, fresh.page, result)
   }
   // Keep accepted Tiny lines (including successful retries) in place.
   const missed = await readWithRetry(page, weak, model.read)
   result.recovered = weak.length - missed.length
-  return prose(boxes)
+  return prose(boxes, page, result)
 }
 
 self.onmessage = async ({ data }) => {
@@ -313,6 +315,7 @@ self.onmessage = async ({ data }) => {
   try {
     if (files) await initialize(files)
     const result = { fallback: false, recovered: 0 }
+    if (data.layout) result.lines = []
     const text = await recognize(await upright(bitmap), full === true && bitmap, result)
     self.postMessage({ text, ...result })
   } catch (error) {

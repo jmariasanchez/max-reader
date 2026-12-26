@@ -41,6 +41,21 @@ Use a clean build directory. Use localhost or HTTPS for WebCrypto, AudioWorklet 
 - `output.js` groups English abbreviation fragments for narration without renumbering bookmarks, and prepares at most one passage ahead. `player.js` signals highlights on the first rendered sample, passes through 1× audio, and matches overlapping waveforms to preserve pitch from 0.5× to 2.5×. `app.js` handles Media Session. Quick passage and section downloads are limited to 20 minutes. All WAV exports use original-speed mono audio. No M4A.
 - The shell precaches PDF support, fonts and only the compatible speech runtime, selected with Phonon’s SIMD probe. This avoids a redundant 5.38 MB or larger download. The service worker enforces the persisted offline lock across restarts. Speech weights stay in IndexedDB. Optional OCR assets use the versioned OCR cache, not the shell. Browser eviction, private mode, low quota or a different deployment origin can make a cache unavailable.
 
+## Update and import costs
+
+Measured on localhost in Chrome 159.0.8154.113 against `d5ceb48`. Run these commands in `web/` after building. For the baseline, run the same scripts by absolute path from the old build's `web/` directory. The new read-count assertions are expected to fail on the old code.
+
+| Workload | Before | After |
+| --- | ---: | ---: |
+| CSS-only offline update, including `sw.js` | 240 requests, 11,443,147 bytes | 3 requests, 58,752 bytes |
+| Cold install, including `sw.js` | 240 requests, 11,443,171 bytes | 240 requests, 11,444,588 bytes |
+| New 33,555,266-byte EPUB, bytes read by `File.arrayBuffer()` | 67,110,532 | 33,555,266 |
+| Fresh Q8 + Reuben, bytes re-read by `Blob.arrayBuffer()` for verification | 65,051,089 | 0 |
+
+- `node tests/shell-bench.mjs` counts uncompressed HTTP response bodies with browser HTTP caching disabled. On update the worker rechecks cached bytes against the new SHA-256 pins in batches, copies matches into the new shell and fetches misses. HTML is always refreshed for protected previews. This trades local hashing and cache writes for fewer requests, not a guaranteed reduction in billed bytes or latency.
+- `node tests/reader-controls.mjs` checks a single PDF read and the stored SHA-256 ID. The larger measurement used a synthetic one-chapter EPUB padded with an uncompressed 32 MiB ZIP entry. Reopening it still took one read.
+- `node tests/voice-download.mjs --full-size` uses synthetic catalog-sized responses. All four initial requests remain. Offline preparation still rechecks every byte with no network requests. The read counts above are not peak memory measurements.
+
 ## Resumable audiobooks, December 23, 2026
 
 [Protected Vercel preview](https://max-reader-blood-ptwsppq36-jose-sanchezs-projects-3e7a6ba8.vercel.app) · `dpl_8N4o7W6NSqFp3n53DnaoZNmQoEhj` · reader commit `3e938be`. This does not change the public beta.

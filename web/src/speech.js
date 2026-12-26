@@ -12,20 +12,21 @@ export function assets(registry, { model, quant, voice }) {
   return items
 }
 
-async function verify(core, file, blob, previous) {
+async function verify(core, file, { blob, bytes }, previous) {
   const invalid = () => Error(`Size or digest mismatch: ${file.path}. Use the pinned revision.`)
-  if (file.size !== blob.size) throw invalid()
-  const data = await blob.arrayBuffer()
+  const size = bytes ? bytes.byteLength : blob.size
+  if (file.size !== size) throw invalid()
+  const data = bytes ?? await blob.arrayBuffer()
   const hash = await digest(data)
   // Non-LFS gated JSON publishes a Git blob ID, not a SHA-256. Match the
   // upstream pin on import and bind subsequent local reads to SHA-256 too.
   if (file.gitBlob) {
-    const git = new Blob([`blob ${blob.size}\0`, data])
+    const git = new Blob([`blob ${size}\0`, data])
     const id = await digest(await git.arrayBuffer(), 'SHA-1')
-    if (!core.valid(blob.size, file.size, id, file.gitBlob)) throw invalid()
+    if (!core.valid(size, file.size, id, file.gitBlob)) throw invalid()
   }
-  if (!core.valid(blob.size, file.size, hash, file.sha256 || previous || hash)) throw invalid()
-  return { hash, blob }
+  if (!core.valid(size, file.size, hash, file.sha256 || previous || hash)) throw invalid()
+  return { hash, blob: blob ?? new Blob([data]) }
 }
 
 async function download(file, report, signal) {
@@ -45,7 +46,7 @@ async function download(file, report, signal) {
     size += value.length
     report(size)
   }
-  return new Blob([bytes.subarray(0, size)])
+  return bytes.subarray(0, size)
 }
 
 async function load(session, device, signal) {
@@ -183,16 +184,17 @@ export class Narrator {
         if (percent !== lastPercent) report(`Downloading voice · ${percent}%`)
         lastPercent = percent
       }
-      const blob = source === 1 ? saved.blob : source === 2 ? upload : await download(file, progress, signal)
+      const input = source === 1 ? { blob: saved.blob } : source === 2 ? { blob: upload }
+        : { bytes: await download(file, progress, signal) }
       signal.throwIfAborted()
       report('Checking voice…')
-      const entry = await verify(this.core, file, blob, saved?.hash)
+      const entry = await verify(this.core, file, input, saved?.hash)
       signal.throwIfAborted()
       if (source !== 1) {
         await put('assets', file.key, entry)
         if (missing.some(item => item.key === file.key)) received.set(file.key, file.size)
       }
-      blobs[file.role] = blob
+      blobs[file.role] = entry.blob
     }
     // Validate all restricted inputs before ever requesting a public voice.
     if (shared) {

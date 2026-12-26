@@ -1,5 +1,6 @@
 // Run from web after building: node tests/reader-controls.mjs [local app directory]
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { chromium } from 'playwright'
@@ -59,8 +60,21 @@ try {
   const pdf = await page.pdf()
   await page.goto(origin)
   await page.locator('article .active').waitFor()
+  await $('file').evaluate(input => {
+    window.bookReads = 0
+    input.addEventListener('change', () => {
+      const file = input.files[0]
+      file.arrayBuffer = () => {
+        window.bookReads++
+        return File.prototype.arrayBuffer.call(file)
+      }
+    }, { capture: true, once: true })
+  })
   await $('file').setInputFiles({ name: 'controls.pdf', mimeType: 'application/pdf', buffer: pdf })
   await $('sectionNumber').filter({ hasText: '1 of 4' }).waitFor()
+  assert.equal(await page.evaluate(() => window.bookReads), 1)
+  assert.deepEqual(await page.evaluate(async () => (await import('/store.js')).keys('files')),
+    [createHash('sha256').update(pdf).digest('hex')])
   await turn('forward', 2)
   await turn('forward', 4)
   await turn('back', 2)

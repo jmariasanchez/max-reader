@@ -9,10 +9,12 @@ function label(text) {
   return clean(text).replace(/\s+/g, ' ').trim().match(/^.{0,512}/u)[0]
 }
 
-export async function openDocument(file, manifest) {
+export async function openDocument(file, manifest, onBytes) {
   if (!/\.(epub|pdf)$/i.test(file.name)) throw Error('Choose a PDF or EPUB file.')
   if (file.size > 512 * MiB) throw Error('Choose a book smaller than 512 MiB.')
   const data = new Uint8Array(await file.arrayBuffer())
+  // PDF.js can transfer the buffer to its worker, detaching it here.
+  if (onBytes) await onBytes(data)
   const title = label(file.name.replace(/\.[^.]+$/, '')) || 'Untitled'
   return /\.pdf$/i.test(file.name) ? openPdf(data, title) : openEpub(data, title, manifest)
 }

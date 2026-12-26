@@ -141,8 +141,9 @@ async function openBook(file, id) {
     if (file) {
       message('Opening book…')
       const { openDocument } = await import('./documents.js')
-      doc = await openDocument(file, core.manifest)
-      id ||= await digest(await file.arrayBuffer())
+      doc = await openDocument(file, core.manifest, async data => {
+        id ||= await digest(data)
+      })
     } else {
       if (id && id !== 'sample') throw Error('Book file unavailable. Open the original file again.')
       doc = sample

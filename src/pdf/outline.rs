@@ -33,39 +33,14 @@ impl Pdf {
 #[cfg(test)]
 mod tests {
     use super::Pdf;
-    use anyhow::{Result, ensure};
-    use std::process::Command;
+    use anyhow::Result;
 
     #[test]
     fn local_bookmarks_and_embedded_only_navigation() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let helper = dir.path().join("fixture");
         let plain = dir.path().join("plain.pdf");
         let nested = dir.path().join("nested.pdf");
-        ensure!(
-            Command::new("clang")
-                .args([
-                    "-fobjc-arc",
-                    "tests/pdf_outline.m",
-                    "-framework",
-                    "Foundation",
-                    "-framework",
-                    "PDFKit",
-                    "-framework",
-                    "CoreGraphics",
-                    "-o"
-                ])
-                .arg(&helper)
-                .status()?
-                .success()
-        );
-        ensure!(
-            Command::new(helper)
-                .arg(&plain)
-                .arg(&nested)
-                .status()?
-                .success()
-        );
+        pdf_fixtures::outlines(&plain, &nested)?;
         assert!(Pdf::open(&plain)?.outline().is_empty());
         let pdf = Pdf::open(&nested)?;
         let entries = pdf.outline();

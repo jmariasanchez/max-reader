@@ -208,29 +208,10 @@ impl Pdf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
 
     fn fixture(dir: &Path) -> Result<Pdf> {
-        let helper = dir.join("fixture");
         let book = dir.join("Mixed book.pdf");
-        ensure!(
-            Command::new("clang")
-                .args([
-                    "-fobjc-arc",
-                    "tests/pdf_fixture.m",
-                    "-framework",
-                    "CoreGraphics",
-                    "-framework",
-                    "Foundation",
-                    "-framework",
-                    "CoreText",
-                    "-o"
-                ])
-                .arg(&helper)
-                .status()?
-                .success()
-        );
-        ensure!(Command::new(helper).arg(&book).status()?.success());
+        pdf_fixtures::mixed(&book)?;
         Pdf::open(&book)
     }
 

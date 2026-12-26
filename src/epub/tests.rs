@@ -63,7 +63,8 @@ fn large_epub_is_lazy_and_seekable() -> Result<()> {
         zip.start_file(name, options)?;
         zip.write_all(contents.as_bytes())?;
     }
-    zip.start_file("Book/big.html", options)?;
+    // Exercise the inflated size limit without spending time on dense compression.
+    zip.start_file("Book/big.html", options.compression_level(Some(1)))?;
     let block = vec![b'x'; MIB as usize];
     for _ in 0..33 {
         zip.write_all(&block)?;

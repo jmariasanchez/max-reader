@@ -69,7 +69,7 @@ export async function setupOffline() {
 // continue on this version until all reader tabs close.
 export function onUpdateReady(notify) {
   const watch = () => {
-    const worker = registration.installing || registration.waiting
+    const worker = registration.waiting || registration.installing
     if (!worker) return
     const report = () => { if (worker.state === 'installed') notify() }
     worker.addEventListener('statechange', report)

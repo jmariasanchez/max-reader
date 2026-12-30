@@ -16,14 +16,21 @@ const first = worker.replace(hash(css, 'base64'), hash(previous, 'base64'))
   .replace(/"version":"[a-f0-9]{64}"/, `"version":"${hash(previous, 'hex')}"`)
 assert(first.includes(hash(previous, 'base64')) && first.includes(hash(previous, 'hex')))
 
-let updating = false
+let updating = false, interrupted = false
+const third = worker.replace(/"version":"[a-f0-9]{64}"/, `"version":"${hash('third', 'hex')}"`)
+const failure = Promise.withResolvers()
 const stale = process.argv.includes('--stale-headers') ? ['/app.js', '/core.wasm', '/vendor/pdf/pdf.mjs'] : []
 const requests = []
 const server = createServer(async ({ url }, res) => {
   if (url === '/') return res.end('<link rel="icon" href="data:,">')
   const path = decodeURIComponent(url)
   if (path.includes('..')) return res.writeHead(400).end()
-  const data = path === '/sw.js' ? (updating ? worker : first) :
+  if (interrupted && path === '/index.html') {
+    await failure.promise
+    return res.writeHead(503).end()
+  }
+  const script = interrupted ? third : updating ? worker : first
+  const data = path === '/sw.js' ? script :
     path === '/style.css' && !updating ? previous : await readFile('dist' + path).catch(() => null)
   if (!data) return res.writeHead(404).end()
   requests.push({ path, bytes: Buffer.byteLength(data) })
@@ -79,12 +86,13 @@ try {
   await registration.evaluate(reg => reg.update())
   await page.waitForFunction(reg => reg.waiting?.state === 'installed', registration)
   await page.waitForFunction(() => window.updateReady)
-  assert(await other.evaluate(async () => {
+  const readyNow = () => other.evaluate(async () => {
     let reported = false
     const offline = await import('/offline.js')
     offline.onUpdateReady(() => { reported = true })
     return reported
-  }))
+  })
+  assert(await readyNow())
   // An existing tab can recheck storage while a new version is waiting.
   assert.equal(await other.evaluate(async () => (await import('/offline.js')).setupOffline()), false)
   assert(await page.evaluate(name => caches.has(name), cacheName))
@@ -97,6 +105,17 @@ try {
     if (path.endsWith('.wasm')) assert.equal(type, 'application/wasm')
   }
   report('CSS update')
+  // The ready version is still usable if a newer update stalls and fails.
+  interrupted = true
+  const attempt = registration.evaluate(reg => reg.update())
+  await page.waitForFunction(reg => reg.installing && reg.waiting, registration)
+  assert(await readyNow())
+  failure.resolve()
+  await attempt
+  await page.waitForFunction(reg => !reg.installing && reg.waiting?.state === 'installed', registration)
+  interrupted = false
+  assert(await readyNow())
+  assert(await page.evaluate(name => caches.has(name), cacheName))
   // Closing a second tab must not change a running reader's files. Reopen
   // immediately after the last tab exits, with no network to hide cache misses.
   await other.close()
@@ -110,6 +129,7 @@ try {
   await reopened.locator('article .active').waitFor()
   console.log('Multiple tabs and offline reopen OK')
 } finally {
+  failure.resolve()
   await browser.close()
   server.close()
 }

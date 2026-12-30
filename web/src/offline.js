@@ -1,4 +1,11 @@
 const script = new URL('/sw.js', location.origin).href
+let registration
+
+// A rapid close and reopen can keep the old worker in control of the next
+// navigation. Give a fully installed update a chance to take over on exit.
+addEventListener('pagehide', event => {
+  if (!event.persisted) registration?.waiting?.postMessage({ type: 'max-reader:leaving' })
+})
 
 function deadline(operation, ms, message) {
   let timer
@@ -13,7 +20,7 @@ async function controller() {
   if (!service) throw Error('Offline lock requires service workers on HTTPS or localhost.')
   // On an offline reload, talk to the installed worker without fetching sw.js.
   if (service.controller?.scriptURL !== script) {
-    const registration = await service.register(script, { scope: '/', updateViaCache: 'none' })
+    registration = await service.register(script, { scope: '/', updateViaCache: 'none' })
     const worker = registration.installing || registration.waiting || registration.active
     if (!worker) throw Error('Could not install the offline app.')
     await new Promise((resolve, reject) => {
@@ -29,7 +36,8 @@ async function controller() {
       check()
     })
   }
-  const { active } = await service.ready
+  registration = await service.ready
+  const { active } = registration
   if (active !== service.controller || active.scriptURL !== script) throw Error('Reload to enable the offline lock.')
   return active
 }

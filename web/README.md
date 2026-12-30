@@ -1,6 +1,6 @@
 # Max Reader for the web
 
-Public beta: https://max-reader-blood.vercel.app
+[Open Max Reader](https://max-reader-blood.vercel.app) · [0.2.0 source release](https://github.com/jmariasanchez/max-reader/releases/tag/v0.2.0)
 
 Start with *The Night Ferry*, choose **Open book** (Ctrl/Cmd O), drop a local EPUB or PDF onto the reader, or resume from **Library**. **Previous**, **Play** and **Next** stay at the bottom while you scroll. Click the page or chapter number to jump directly by number, browse contents, revisit bookmarks or see history.
 
@@ -64,6 +64,22 @@ For a release, also listen on physical iOS and Android phones. Open a local PDF 
 - `output.js` requests a playback session on the initial tap and checks the audio context again after voice setup. The worklet resamples 24 kHz speech to the device rate and reports levels and gaps in synthesis. Timeouts and interrupted audio return control to the reader. The optional device narrator uses only voices the browser identifies as local and matching the selected language.
 - `output.js` groups English abbreviation fragments for narration without renumbering bookmarks, and prepares at most one passage ahead. `player.js` signals highlights on the first rendered sample, passes through 1× audio, and matches overlapping waveforms to preserve pitch from 0.5× to 2.5×. `app.js` handles Media Session. Quick passage and section downloads are limited to 20 minutes. All WAV exports use original-speed mono audio. No M4A.
 - The shell precaches PDF support, fonts and only the compatible speech runtime, selected with Phonon’s SIMD probe. This avoids a redundant 5.38 MB or larger download. The service worker enforces the persisted offline lock across restarts. Speech weights stay in IndexedDB. Optional OCR assets use the versioned OCR cache, not the shell. Browser eviction, private mode, low quota or a different deployment origin can make a cache unavailable.
+
+## Update and import costs
+
+Measured on localhost in Chrome 159.0.8154.113. The baseline is `d5ceb48`. The 0.2.0 shell includes the mobile controls and compatibility build of PDF.js. The update changes only the CSS in each version. Run the commands below in `web/` after building.
+
+| Workload | Before | After |
+| --- | ---: | ---: |
+| CSS-only offline update, including `sw.js` | 240 requests, 11,443,147 bytes | 3 requests, 66,868 bytes |
+| Cold install, including `sw.js` | 240 requests, 11,443,171 bytes | 242 requests, 11,597,765 bytes |
+| New 33,555,266-byte EPUB, bytes read by `File.arrayBuffer()` | 67,110,532 | 33,555,266 |
+| Fresh Q8 + Reuben, bytes re-read by `Blob.arrayBuffer()` for verification | 65,051,089 | 0 |
+
+- `node tests/shell-bench.mjs` counts uncompressed HTTP response bodies with browser HTTP caching disabled. On update the worker rechecks cached bytes against the new SHA-256 pins in batches, copies matches into the new shell and fetches misses. HTML is always refreshed for protected previews. The test keeps a second tab open, closes both, then reopens offline.
+- `node tests/shell-bench.mjs --stale-headers` also checks that the worker refreshes JavaScript, PDF modules and WASM with unusable content types. In this run it made six requests. Close all reader tabs and reopen to apply a waiting update. If the offline lock is on, unlock while online first.
+- `node tests/reader-controls.mjs` checks a single PDF read and the stored SHA-256 ID. The larger measurement used a synthetic one-chapter EPUB padded with an uncompressed 32 MiB ZIP entry. Reopening it still took one read.
+- `node tests/voice-download.mjs --full-size` uses synthetic catalog-sized responses. All four initial requests remain. Offline preparation rechecks every byte with no network requests. Saving rechecks persistent storage even while the selected voice is playing in memory. The test also covers a stalled cancellation, a corrupt saved file and another tab clearing the cache.
 
 ## Resumable audiobooks, December 23, 2026
 

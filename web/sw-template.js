@@ -18,18 +18,46 @@ async function writeLock(value) {
   return value
 }
 
+async function reuse(cacheName, path) {
+  // Preview HTML can be customized by the host. Always fetch a fresh copy.
+  if (path.endsWith('.html')) return
+  try {
+    const response = await caches.match(path, { cacheName })
+    if (response?.status !== 200 || response.redirected || response.url !== self.location.origin + path) return
+    // A deployment can correct headers without changing the file's digest.
+    // Module scripts, streaming WASM and styles need a usable content type.
+    const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
+    if (/\.m?js$/.test(path) && type !== 'text/javascript' && type !== 'application/javascript') return
+    if (path.endsWith('.wasm') && type !== 'application/wasm') return
+    if (path.endsWith('.css') && type !== 'text/css') return
+    // CacheStorage is writable by the page. Verify against the incoming pin,
+    // keeping the original response (including its URL and MIME type) intact.
+    const hash = await crypto.subtle.digest('SHA-256', await response.clone().arrayBuffer())
+    if (`sha256-${btoa(String.fromCharCode(...new Uint8Array(hash)))}` === shell[path]) return response
+  } catch { /* An unreadable entry is a miss. Fetch with integrity below. */ }
+}
+
+async function checkUnlocked() {
+  if (await readLock()) throw Error('Unlock before updating the offline app.')
+}
+
 async function install() {
   if (!self.registration.active && !await caches.has(stateCache)) await writeLock(false)
+  if (self.registration.active) await checkUnlocked()
+  const previous = self.registration.active && (await caches.keys()).find(name =>
+    name !== shellCache && /^max-reader-shell-[a-f0-9]{64}$/.test(name))
   const cache = await caches.open(shellCache)
   // Match the Phonon worker's CPU choice instead of downloading two 5 MB engines.
   const unused = WebAssembly.validate(new Uint8Array(simdProbe)) ? 'phonon_tts_simd_bg.wasm' : 'phonon_tts_bg.wasm'
   const paths = Object.keys(shell).filter(path => path !== `/vendor/phonon/wasm/${unused}`)
-  // Bound concurrent downloads, including the PDF character maps. A waiting
-  // update must not continue downloading a new shell after the user locks.
+  // Bound both hashing and downloads. Recheck the lock after local reads so
+  // an update cannot start a batch of fetches if the user locked meanwhile.
   for (let i = 0; i < paths.length; i += 16) {
-    if (await readLock()) throw Error('Unlock before updating the offline app.')
-    await Promise.all(paths.slice(i, i + 16).map(async path => {
-      const response = await fetch(path, {
+    const batch = paths.slice(i, i + 16)
+    const saved = previous ? await Promise.all(batch.map(path => reuse(previous, path))) : []
+    await checkUnlocked()
+    await Promise.all(batch.map(async (path, index) => {
+      const response = saved[index] || await fetch(path, {
         credentials: 'same-origin', cache: 'reload', redirect: 'error',
         // Protected previews may inject their toolbar into the HTML document.
         integrity: path.endsWith('.html') ? '' : shell[path]
@@ -56,6 +84,14 @@ self.addEventListener('activate', event => event.waitUntil((async () => {
 // never an in-memory default. Missing or unreadable state never allows fetch.
 let changes = Promise.resolve()
 self.addEventListener('message', event => {
+  if (event.data?.type === 'max-reader:leaving') {
+    // Never change the runtime under a book open in another window.
+    event.waitUntil((async () => {
+      const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+      if (windows.every(client => client.id === event.source?.id)) await self.skipWaiting()
+    })())
+    return
+  }
   const port = event.ports[0]
   if (!port || event.data?.type !== 'max-reader:offline') return
   changes = changes.then(async () => {

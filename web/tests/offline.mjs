@@ -108,8 +108,17 @@ try {
   const next = await build()
   assert.notEqual(next, script)
   script = next
-  await page.evaluate(async () => (await navigator.serviceWorker.ready).update())
-  await page.waitForFunction(async () => (await navigator.serviceWorker.ready).waiting?.state === 'installed')
+  // A broken local copy needs a fresh integrity-checked response. Other pinned
+  // assets should not hit the server, even when HTTP caching is disabled.
+  await page.evaluate(async () => {
+    const name = (await caches.keys()).find(key => key.startsWith('max-reader-shell-'))
+    await (await caches.open(name)).put('/ocr.js', new Response('broken'))
+  })
+  const registration = await page.evaluateHandle(() => navigator.serviceWorker.ready)
+  hits.length = 0
+  await registration.evaluate(reg => reg.update())
+  await page.waitForFunction(reg => reg.waiting?.state === 'installed', registration)
+  assert.deepEqual(hits.sort(), ['/core.wasm', '/index.html', '/ocr.js', '/sw.js'])
   assert.equal(await get('/core.wasm'), 'shell')
   assert.equal(await lock(true), true)
   await page.close()
@@ -117,6 +126,8 @@ try {
   await page.goto(origin)
   assert.equal(await setup(), true)
   assert.equal(await get('/core.wasm'), 'updated')
+  assert.equal(await get('/ocr.js'), 'export default 1')
+  assert.equal(await get('/vendor/pdf/cmaps/test.bcmap'), 'pdf')
   assert.equal(await cached('/ocr/eng.bin'), 'english')
   assert.equal(await cached('/other'), 'unrelated')
 

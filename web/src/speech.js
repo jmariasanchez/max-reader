@@ -13,20 +13,21 @@ export function assets(registry, { model, quant, voice }) {
   return items
 }
 
-async function verify(core, file, blob, previous) {
+async function verify(core, file, { blob, bytes }, previous) {
   const invalid = () => new DOMException(`Size or digest mismatch: ${file.path}. Use the pinned revision.`, 'DataError')
-  if (!(blob instanceof Blob) || file.size !== blob.size) throw invalid()
-  const data = await blob.arrayBuffer()
+  const size = bytes ? bytes.byteLength : blob instanceof Blob ? blob.size : 0
+  if (file.size !== size) throw invalid()
+  const data = bytes ?? await blob.arrayBuffer()
   const hash = await digest(data)
   // Non-LFS gated JSON publishes a Git blob ID, not a SHA-256. Match the
   // upstream pin on import and bind subsequent local reads to SHA-256 too.
   if (file.gitBlob) {
-    const git = new Blob([`blob ${blob.size}\0`, data])
+    const git = new Blob([`blob ${size}\0`, data])
     const id = await digest(await git.arrayBuffer(), 'SHA-1')
-    if (!core.valid(blob.size, file.size, id, file.gitBlob)) throw invalid()
+    if (!core.valid(size, file.size, id, file.gitBlob)) throw invalid()
   }
-  if (!core.valid(blob.size, file.size, hash, file.sha256 || previous || hash)) throw invalid()
-  return { hash, blob }
+  if (!core.valid(size, file.size, hash, file.sha256 || previous || hash)) throw invalid()
+  return { hash, blob: blob ?? new Blob([data]) }
 }
 
 async function download(file, report, signal) {
@@ -42,14 +43,15 @@ async function download(file, report, signal) {
     const { done, value } = await within(reader.read(), signal, 30000, stalled)
     if (done) break
     if (size + value.length > file.size) {
-      await reader.cancel()
+      // A stalled source may never settle its cancellation promise.
+      reader.cancel().catch(() => {})
       throw Error(`Unexpected download size: ${file.path}`)
     }
     bytes.set(value, size)
     size += value.length
     report(size)
   }
-  return new Blob([bytes.subarray(0, size)])
+  return bytes.subarray(0, size)
 }
 
 async function load(session, device, signal) {
@@ -179,12 +181,15 @@ export class Narrator {
     const files = assets(this.core.registry, selection)
     if (!route(files[0], true)) throw Error('Confirm noncommercial use and choose a supported language and voice.')
     const { shared, device, key } = runtimeFor(selection)
-    if (this.session?.key !== key || requireStorage && this.session.temporary) this.dispose()
+    if (this.session?.key !== key || requireStorage && (!shared || this.session.temporary)) this.dispose()
     else this.pending.abort()
     const pending = this.pending = new AbortController()
     signal = AbortSignal.any([signal, pending.signal])
     const warm = this.session
-    if (warm && (!shared || warm.voices.has(voice))) return this.#bind(warm, voice)
+    // A tab can keep playing after storage eviction or another tab's Clear.
+    // An explicit Save must still read, verify and repair each persistent file.
+    const ready = warm && (!shared || warm.voices.has(voice))
+    if (ready && !requireStorage) return this.#bind(warm, voice)
     let temporary = warm?.temporary || false
     const blobs = {}
     const { missing } = await this.cacheStatus(selection)
@@ -192,7 +197,7 @@ export class Narrator {
     const received = new Map()
     let lastPercent = -1
     const prepareFile = async file => {
-      if (warm && file.role !== 'voice') return
+      if (warm && !requireStorage && file.role !== 'voice') return
       signal.throwIfAborted()
       const saved = await get('assets', file.key).catch(error => {
         if (requireStorage || offline || !shared) throw error
@@ -215,7 +220,7 @@ export class Narrator {
       let entry
       if (source === 1) {
         if (file.role === 'weights') report('Checking voice…')
-        try { entry = await verify(this.core, file, saved.blob, saved.hash) }
+        try { entry = await verify(this.core, file, { blob: saved.blob }, saved.hash) }
         catch (error) {
           // Repair a corrupt public cache entry only when the source policy
           // permits a fresh download. Never substitute a gated or offline file.
@@ -227,10 +232,10 @@ export class Narrator {
       }
       signal.throwIfAborted()
       if (source !== 1) {
-        const blob = source === 2 ? upload : await download(file, progress, signal)
+        const input = source === 2 ? { blob: upload } : { bytes: await download(file, progress, signal) }
         signal.throwIfAborted()
         if (!total || file.role === 'weights') report('Checking voice…')
-        entry = await verify(this.core, file, blob)
+        entry = await verify(this.core, file, input)
         signal.throwIfAborted()
         // Playback can use verified public bytes in memory even if quota is
         // exhausted. An explicit Save must still report any storage failure.
@@ -249,6 +254,7 @@ export class Narrator {
       catch (error) { pending.abort(); throw error }
     } else for (const file of files) await prepareFile(file)
     signal.throwIfAborted()
+    if (ready) return this.#bind(warm, voice)
     report('Starting voice…')
     if (warm) {
       const { engine } = warm

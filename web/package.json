@@ -17,7 +17,7 @@
   "scripts": {
     "build": "node build.mjs",
     "check": "cd core && blood test && blood check && blood lint",
-    "test:mobile": "node tests/voice-output.mjs && node tests/reader-layout.mjs && node tests/mobile-import.mjs && node tests/mobile-playback.mjs",
+    "test:mobile": "node tests/voice-output.mjs && node tests/reader-layout.mjs && node tests/reader-start.mjs && node tests/mobile-import.mjs && node tests/mobile-playback.mjs",
     "test": "node tests/narration.mjs && node tests/voice-download.mjs && node tests/tempo.mjs && node tests/replay.mjs && node tests/passages.mjs && node tests/wave.mjs && node tests/checkpoints.mjs && node tests/opus.mjs && node tests/documents.mjs && node tests/reader-controls.mjs && node tests/ocr.mjs && node tests/offline.mjs && node tests/shell-bench.mjs --stale-headers && node tests/tiny.mjs && node tests/ocr-retry.mjs && node tests/default-ocr.mjs && node tests/batch-reader.mjs && node tests/full-worker.mjs && npm run test:mobile"
   }
 }

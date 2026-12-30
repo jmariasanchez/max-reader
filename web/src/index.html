@@ -7,13 +7,14 @@
   <base href="/">
   <title>Max Reader</title>
   <link rel="icon" href="/mark.svg">
+  <link rel="modulepreload" href="/app.js">
   <link rel="preload" href="/serif.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/style.css">
-  <script type="module" src="/app.js"></script>
+  <script type="module" src="/start.js"></script>
 </head>
 <body>
   <!-- icons -->
-  <header>
+  <header hidden>
     <div class="cluster">
       <button id="library" title="Library" aria-label="Max Reader library"><img src="/mark.svg" width="28" height="28" alt=""><span>Max Reader</span><i data-icon="chevron-down"></i></button>
       <button id="open" title="Open a PDF or EPUB" aria-label="Open book"><i data-icon="folder-open"></i><span>Open<span class="bookWord"> book</span></span></button>
@@ -30,7 +31,11 @@
   <main>
     <div id="heading">
       <!-- ferry -->
-      <h1 id="title">The Night Ferry</h1>
+      <h1 id="title">Max Reader</h1>
+      <div id="startup">
+        <output id="startupStatus">Opening your library…</output>
+        <a href="/"><i data-icon="refresh-cw"></i>Reload reader</a>
+      </div>
       <div id="label"></div>
       <p id="temporary" hidden>Storage unavailable. This book and your place are only available in this tab.</p>
     </div>
@@ -49,12 +54,13 @@
       <output id="notice" hidden></output>
       <button id="cancelBatch" hidden>Cancel scan</button>
       <button id="cancelOpen" hidden>Cancel</button>
+      <button id="retryOpen" hidden>Reload reader</button>
       <button id="cancelLoad" hidden>Cancel</button>
       <button id="retry" hidden>Try again</button>
       <button id="localRetry" hidden>Use device voice</button>
       <progress id="loadProgress" max="100" aria-label="Loading progress" hidden></progress>
     </div>
-    <div id="player" role="group" aria-label="Narration">
+    <div id="player" role="group" aria-label="Narration" hidden>
       <div class="position">
         <button id="chapter" title="Contents and bookmarks"><i data-icon="list"></i><span id="unit"></span><span id="sectionNumber" aria-live="polite"></span><i data-icon="chevron-down"></i></button>
         <div class="range">

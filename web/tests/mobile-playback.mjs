@@ -70,6 +70,7 @@ function observeAudio(inject) {
       speak(line) {
         window.spoken.push([line.voice.name, line.text])
         if (window.fault === 'no-start') line.onend()
+        else if (window.fault === 'delayed-start') window.pendingSpeech = line
         else line.onstart()
       },
       cancel() {}
@@ -263,6 +264,17 @@ try {
     await tap('play')
     await state('playing')
     assert.deepEqual(await page.evaluate(() => window.spoken.map(([voice]) => voice)), ['Installed', 'Installed'])
+    // The device restarts a cancelled utterance when resuming. It may take
+    // time to start, or never start at all. Only onstart confirms playback.
+    await tap('play')
+    await state('paused')
+    await page.evaluate(() => { window.fault = 'delayed-start' })
+    await tap('play')
+    await page.waitForFunction(() => !!window.pendingSpeech)
+    assert.equal(await $('player').getAttribute('data-state'), 'loading')
+    assert.equal(await $('voiceState').textContent(), 'Starting…')
+    await page.evaluate(() => window.pendingSpeech.onstart())
+    await state('playing')
     await page.keyboard.press('Escape')
     await state('stopped')
     await page.evaluate(() => { window.fault = 'no-start' })

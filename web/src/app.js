@@ -21,7 +21,7 @@ const drawer = $('drawer')
 let messageTimer
 function message(text = '', error = false, duration = 0) {
   clearTimeout(messageTimer)
-  $('retry').hidden = $('localRetry').hidden = $('loadProgress').hidden = true
+  $('retry').hidden = $('retryOpen').hidden = $('localRetry').hidden = $('loadProgress').hidden = true
   for (const el of [$('notice'), $('panelMessage')]) {
     el.hidden = !text
     el.textContent = text
@@ -69,7 +69,7 @@ function choices(id, list, value) {
   $(id).value = value
   if (!$(id).value) $(id).selectedIndex = 0
 }
-const core = await loadCore().catch(e => { message(`Reader failed to start: ${e.message}`, true); throw e })
+const core = await loadCore()
 const narrator = new Narrator(core), output = new Output(), replay = new ReplayBuffer()
 const device = new DeviceSpeaker()
 const recent = new PassageStore()
@@ -93,7 +93,7 @@ function setTemporary(value) {
 }
 function save(opening) {
   meta.updated = Date.now()
-  meta.location = `${book.render ? 'Page' : 'Chapter'} ${view + 1} of ${starts.length}`
+  meta.location = `${book.render ? 'Page' : 'Chapter'} ${here().section + 1} of ${starts.length}`
   if (temporary) return
   const record = meta
   const write = opening ? rememberBook(record, opening.file, opening.readBytes) : put('books', record.id, record)
@@ -164,14 +164,15 @@ function remapPositions(record, rows, offsets, built) {
   return { ...record, position: remap(record.position), bookmarks: [...new Set(record.bookmarks.map(remap))],
     history: [...new Set(record.history.map(remap))] }
 }
-async function openBook(file, id) {
+async function openBook(file, id, { remember = true } = {}) {
   if (loading || savingScans) return
   stop()
   loading = new AbortController()
   const { signal } = loading
   drawer.close()
-  // Do not navigate or start a new export against the previous book during import.
-  const controls = document.querySelectorAll('header, main, #player')
+  // Lock the previous book during import. At startup the only visible action
+  // in main is the reload link, which must work even if storage hangs.
+  const controls = book ? document.querySelectorAll('header, main, #player') : []
   for (const el of controls) el.inert = true
   const oldNumber = $('sectionNumber').textContent
   $('sectionNumber').textContent = ''
@@ -181,7 +182,8 @@ async function openBook(file, id) {
     if (file) {
       $('cancelOpen').hidden = false
       message(`Opening ${file.name}…`)
-      const { openDocument } = await import('./documents.js')
+      const { openDocument } = await within(import('./documents.js'), signal, 30000,
+        'The document reader did not load. Check your connection and reload.')
       doc = await openDocument(file, core.manifest, {
         signal,
         identify: async data => {
@@ -197,7 +199,8 @@ async function openBook(file, id) {
       doc = sample
       id = 'sample'
     }
-    const previous = await get('books', id).catch(() => { transient = true })
+    const previous = await within(get('books', id), signal, 30000, 'Storage did not respond.')
+      .catch(() => { transient = true })
     signal.throwIfAborted()
     let record = previous || { id, title: doc.title, bookmarks: [], history: [], position: 0, scans: {} }
     const built = await layout(doc, record.scans, signal)
@@ -225,6 +228,17 @@ async function openBook(file, id) {
     starts = built.offsets
     index = seekPreview = null
     view = -1
+    const saved = core.position(meta.position, entries.length)
+    meta.position = readable(saved, 1) ?? readable(saved, -1) ?? saved
+    if (remember) {
+      if (imported) message('Saving to your library…')
+      await save({ file: imported ? file : null, readBytes: () => bytes.byteLength ? bytes : doc.bytes() })
+      if (imported) message()
+    }
+    // Reveal controls only after the last asynchronous step. The first tap
+    // must reach the picker or audio API while the browser still allows it.
+    $('startup').hidden = true
+    document.querySelector('header').hidden = $('player').hidden = false
     $('title').textContent = book.title
     document.title = `${book.title} · Max Reader`
     $('ferry').toggleAttribute('hidden', book !== sample)
@@ -232,11 +246,8 @@ async function openBook(file, id) {
     $('scans').hidden = $('scanTools').hidden = $('fallback').hidden = !book.render
     $('original').disabled = !book.render
     $('batchScan').hidden = !book.render || starts.length < 2
-    const saved = core.position(meta.position, entries.length)
-    const initial = readable(saved, 1) ?? readable(saved, -1) ?? saved
-    show(initial, false)
+    show(meta.position, false)
     if (view > entries[saved].section) skipped(entries[saved].section)
-    await save({ file: imported ? file : null, readBytes: () => bytes.byteLength ? bytes : doc.bytes() })
   } catch (error) {
     if (doc && doc !== book) await doc.close?.()
     if (signal.aborted) return message('Opening canceled.', false, 1800)
@@ -249,6 +260,7 @@ async function openBook(file, id) {
   }
 }
 on('cancelOpen', () => loading?.abort())
+on('retryOpen', () => location.reload())
 async function renderPage() {
   if (!pageImage) {
     const canvas = document.createElement('canvas')
@@ -1123,9 +1135,13 @@ async function toggle() {
   try {
     if (kind === 'device') {
       playbackSession(!pause)
+      // A paused device voice was cancelled. Its replacement may start later
+      // or fail entirely, so wait for onstart just as we do on the first tap.
+      transition(pause ? event.pause : event.play)
       device.pause?.(pause)
+      return
     }
-    else await output.pause(pause, current.signal)
+    await output.pause(pause, current.signal)
     if (current === job) transition(pause ? event.pause : event.resume)
   } catch (error) {
     if (current !== job) return
@@ -1324,12 +1340,21 @@ window.addEventListener('keydown', e => {
   e.preventDefault()
   if (!e.repeat || e.key.startsWith('Arrow')) $(id).click()
 })
-await run(async () => {
-  const last = await get('settings', 'last')
+let last, restoreFailed = false
+try {
+  last = await get('settings', 'last')
   if (last && last !== 'sample') await openBook(await get('files', last), last)
   else await openBook()
-})
-if (!book) await run(() => openBook())
+} catch { restoreFailed = true }
+if (!book) {
+  // A cancellation or missing module must not select the sample on the
+  // user's behalf. Reload should still open their book at the saved passage.
+  await openBook(null, 'sample', { remember: false })
+  if (last && restoreFailed) {
+    message('Could not reopen your last book. Reload to try again or choose another book.', true)
+    $('retryOpen').hidden = false
+  }
+}
 run(refreshCache)
 setupOffline().then(value => {
   cachedShell = true

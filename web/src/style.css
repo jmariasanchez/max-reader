@@ -29,6 +29,10 @@ header button{color:var(--muted);min-height:44px;min-width:44px}
 .srOnly{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 main{width:min(660px,calc(100% - 2 * max(36px,env(safe-area-inset-left),env(safe-area-inset-right))));margin:clamp(20px,3.8vh,54px) auto 0;padding-bottom:calc(190px + env(safe-area-inset-bottom))}
 #heading{text-align:center;margin-bottom:clamp(24px,3.6vh,42px)}
+main:has(#startup:not([hidden])){display:grid;align-content:center;min-height:86svh;margin-top:0;padding-bottom:0}
+#startup{display:grid;justify-items:center;gap:18px;margin:12px auto;color:var(--muted);text-wrap:balance}
+#startup a{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;color:var(--accent);font-weight:600;text-underline-offset:3px}
+#startup .icon{width:16px;height:16px}
 #ferry{display:block;width:270px;max-width:100%;margin:auto;color:var(--accent)}
 h1{font:560 clamp(30px,3.2vw,42px)/1.16 Source,Georgia,serif;letter-spacing:-.04em;margin:12px 0 6px;overflow-wrap:anywhere;text-wrap:balance}
 #ferry:not([hidden])+h1{font-size:clamp(34px,4.2vw,50px)}

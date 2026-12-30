@@ -2,7 +2,7 @@
 
 Read PDFs and EPUBs on your phone or Mac. Follow the highlighted passage as you listen, bookmark a page, or export an audiobook. Your books stay on your device. Try *The Night Ferry*, an original short story included with the reader.
 
-[**Open Max Reader**](https://max-reader-blood.vercel.app) · [Build on Apple silicon](#start) · [Listen to samples](#see-and-hear-it) · [Release notes](https://github.com/jmariasanchez/max-reader/releases/tag/v0.2.0) · [Test results](docs/verification.md)
+[**Open Max Reader**](https://max-reader-blood.vercel.app) · [Build on Apple silicon](#start) · [Listen to samples](#see-and-hear-it) · [Release notes](https://github.com/jmariasanchez/max-reader/releases/tag/v0.2.1) · [Test results](docs/verification.md)
 
 <p align="center">
   <img src="docs/reader.png" width="73%" alt="The Night Ferry in the Mac reader">
@@ -17,7 +17,7 @@ Read PDFs and EPUBs on your phone or Mac. Follow the highlighted passage as you 
 
 Compare the same short story, *River Bell*, narrated offline at 1×. These are complete, unedited M4A exports from the app. The text includes dates, prices and abbreviations so you can hear how each voice handles them.
 
-**[Reuben · UK · 24.67 s](https://github.com/jmariasanchez/max-reader/releases/download/v0.2.0/reuben.m4a)** · **[Zoey · US · 24.35 s](https://github.com/jmariasanchez/max-reader/releases/download/v0.2.0/zoey.m4a)** · [Download the matching EPUB](https://github.com/jmariasanchez/max-reader/releases/download/v0.2.0/river-bell.epub)
+**[Reuben · UK · 24.67 s](https://github.com/jmariasanchez/max-reader/releases/download/v0.2.1/reuben.m4a)** · **[Zoey · US · 24.35 s](https://github.com/jmariasanchez/max-reader/releases/download/v0.2.1/zoey.m4a)** · [Download the matching EPUB](https://github.com/jmariasanchez/max-reader/releases/download/v0.2.1/river-bell.epub)
 
 | Read in dark mode | Choose a reading voice |
 | :--- | :--- |
@@ -31,10 +31,10 @@ The Mac screenshots are [reproducible renders](docs/verification.md#reproduce-th
 
 If already built, run `open "target/release/Max Reader.app"` from the project root. You can also move the app bundle to Applications. It is ad hoc signed for local use, not notarized.
 
-Version 0.2.0 is a **source release**. For a fresh build on Apple silicon, install Xcode Command Line Tools, Python 3.9+ and Rust via rustup. The toolchain, Rune revision and Cargo dependency versions are pinned. The initial build needs Internet access. Tested locally on macOS 27.3.1.
+Version 0.2.1 is a **source release**. For a fresh build on Apple silicon, install Xcode Command Line Tools, Python 3.9+ and Rust via rustup. The toolchain, Rune revision and Cargo dependency versions are pinned. The initial build needs Internet access. Tested locally on macOS 27.3.1.
 
 ```sh
-git clone --branch v0.2.0 --depth 1 https://github.com/jmariasanchez/max-reader.git
+git clone --branch v0.2.1 --depth 1 https://github.com/jmariasanchez/max-reader.git
 cd max-reader
 ```
 

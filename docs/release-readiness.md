@@ -1,6 +1,12 @@
-# Max Reader 0.2.0 release decision
+# Max Reader 0.2.1 release decision
 
 December 30, 2026. **Web reader and source distribution for Apple silicon.** Use the [web reader](https://max-reader-blood.vercel.app) on phones and desktop browsers. The Mac bundle in `target/release` is for local testing. An ad hoc signature does not establish publisher identity. The signing, notarization and hardware acceptance steps below remain open.
+
+## What changed in 0.2.1
+
+On a slow launch the web reader keeps **Reload reader** available until the library is ready. A failed or cancelled restore leaves the last book selected for the next launch. When resuming a device voice, the reader waits for the browser to report that speech has started before showing **Playing**. See the [mobile regression checks](../web/README.md#mobile-regression-checks).
+
+The native app and dependency versions are unchanged from 0.2.0 apart from the app version number. The two Mac UI test failures below remain open.
 
 ## Changes reviewed for 0.2.0
 

@@ -1,6 +1,6 @@
 // Synchronous ABI. Views never survive a call that can grow linear memory.
 export async function loadCore() {
-  const response = await fetch('/core.wasm')
+  const response = await fetch('/core.wasm', { signal: AbortSignal.timeout(30000) })
   if (!response.ok) throw Error(`Could not load the reader (HTTP ${response.status}).`)
   // Streaming rejects even a charset parameter. A previously cached response
   // can still contain the correct module while a header fix is being installed.

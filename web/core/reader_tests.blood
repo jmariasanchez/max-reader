@@ -21,6 +21,15 @@ test "seek and stale worker events obey transport" (seed: u64) {
     assert transport(transport(2, 3), 1) == 0
 }
 
+test "a new utterance after pause waits for audio" {
+    let paused = transport(2, 2)
+    let waiting = transport(paused, 0)
+    assert waiting == 1
+    assert transport(waiting, 1) == 2
+    assert transport(transport(waiting, 3), 1) == 0
+    assert transport(paused, 7) == 2
+}
+
 test "segmentation preserves UTF-8 and makes bounded progress" (seed: u64) {
     let s = "She said, “Hello!” One. Two? 三。"
     for i in 0..(seed % 150 + 100) { s.push("é船") }

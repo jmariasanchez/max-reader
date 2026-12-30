@@ -1,8 +1,10 @@
 # Max Reader for the web
 
-[Open Max Reader](https://max-reader-blood.vercel.app) · [0.2.0 source release](https://github.com/jmariasanchez/max-reader/releases/tag/v0.2.0)
+[Open Max Reader](https://max-reader-blood.vercel.app) · [0.2.1 source release](https://github.com/jmariasanchez/max-reader/releases/tag/v0.2.1)
 
 Start with *The Night Ferry*, choose **Open book** (Ctrl/Cmd O), drop a local EPUB or PDF onto the reader, or resume from **Library**. **Previous**, **Play** and **Next** stay at the bottom while you scroll. Click the page or chapter number to jump directly by number, browse contents, revisit bookmarks or see history.
+
+If the reader stalls while opening your library, choose **Reload reader**. If your last book cannot reopen, the sample is available while you retry. Cancelling the restore also leaves the last book selected for the next launch.
 
 Page turns and narration skip sections without text. If a PDF only has scans, turn through it and choose **Scan page** where you want to read. An exact jump can also land on a page without text. The reader only shows the original image if you ask for **View original** in **Aa → Scanned pages**. It reads visible PDF text and choice fields when available, excluding password fields.
 
@@ -39,6 +41,8 @@ node tests/beta.mjs http://127.0.0.1:4781 webkit
 Use a clean build directory. Use localhost or HTTPS for WebCrypto, AudioWorklet and service workers. Browser tests use installed Chrome. The beta integration test downloads real Apache-licensed speech assets into a fresh browser context. Only deploy `dist/`, never a model directory, a workspace or an authenticated browser profile. The static `vercel.json` is copied there during the build.
 
 ### Mobile regression checks
+
+The 0.2.1 startup check delays the reader download and an IndexedDB write. It checks the first tap after recovery, cancels a stalled EPUB restore, and verifies the saved passage and bookmark on reload. Run `node tests/reader-start.mjs` with `chrome`, `webkit` or `firefox` as the argument. The playback check also holds back the device voice's start event to verify that **Playing** appears only once speech starts.
 
 `npm run test:mobile` uses generated files and a controlled speech worker. It covers PDF compatibility, an interrupted file read, storage failures, small screens, blocked audio, silent output, worker cancellation, stalled rendering, interruption recovery and saved WAV playback. It samples the live AudioWorklet output independently of the Play button. The following runs also exercise the pinned public 31M model locally. Set `PUBLIC_31M` to a folder containing `config.json`, `tokenizer.json`, `model.q8.gguf` and `default-voice.safetensors`.
 

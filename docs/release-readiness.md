@@ -6,7 +6,7 @@ December 30, 2026. **Web reader and source distribution for Apple silicon.** Use
 
 On a slow launch the web reader keeps **Reload reader** available until the library is ready. A failed or cancelled restore leaves the last book selected for the next launch. When resuming a device voice, the reader waits for the browser to report that speech has started before showing **Playing**. See the [mobile regression checks](../web/README.md#mobile-regression-checks).
 
-The native app and dependency versions are unchanged from 0.2.0 apart from the app version number. The two Mac UI test failures below remain open.
+The native app and dependency versions are unchanged from 0.2.0 apart from the app version number. After release, two Mac UI tests on `main` were updated to open Developer mode. [All 82 Mac tests passed locally](verification.md#mac-tests-on-main-after-021), including offline narration, export and scan search.
 
 ## Changes reviewed for 0.2.0
 
@@ -15,7 +15,7 @@ The native app and dependency versions are unchanged from 0.2.0 apart from the a
 - [#4](https://github.com/jmariasanchez/max-reader/pull/4) reuses hash-verified offline assets. The integrated reader keeps cancellable, single-read imports, checks downloaded bytes before creating a Blob, and rechecks persistent storage on Save. The [web measurements](../web/README.md#update-and-import-costs) include update traffic and missing or corrupt cache entries.
 - The Rust lockfile updates `zbus`, `zbus_macros`, `zvariant` and `zvariant_utils`. The final audits reported zero vulnerabilities. Four unmaintained-crate warnings and two Blood copy-size advisories remain.
 
-**Known test failures.** Two model-backed Mac UI tests still target the previous control layout. See [the 0.2.0 verification record](verification.md#mac-verification-for-020) for the failures and independent checks of the current controls. The release contains source, sample narration and an EPUB. No Mac executable, personal library, or voice weights are included.
+The [0.2.0 verification record](verification.md#mac-verification-for-020) documents the original test failures and independent checks of the controls. The release contains source, sample narration and an EPUB. No Mac executable, personal library, or voice weights are included.
 
 ## Earlier local preparation, December 22, 2026
 

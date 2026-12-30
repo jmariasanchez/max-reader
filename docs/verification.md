@@ -4,7 +4,13 @@ The [web checks](../web/README.md#mobile-regression-checks) cover startup, stora
 
 With voice storage blocked, the reader offered a retry without requesting any remote voice files. Each browser also started its local voice, paused, resumed, sought and stopped with the network disabled and no downloaded speech model. These checks observed browser speech events. They cannot confirm speaker or Bluetooth output.
 
-The native source and dependencies match 0.2.0. The app version number changed. The two Mac UI failures below remain unresolved.
+The native app and dependencies in 0.2.1 match 0.2.0 apart from the app version number.
+
+## Mac tests on main after 0.2.1
+
+The [0.2.1 Actions run](https://github.com/jmariasanchez/max-reader/actions/runs/52806792386/job/163457994354) reached the offline tests after preparing the models. Two tests tried to find voice and scan preparation in **Choose voice**. Both now open **Developer mode**. The export test also reopens that panel after turning the page and checks the saved WAV for a non-silent signal. The scan test still requires explicit opt-in and verifies the return to the original page.
+
+On December 30, 2026, the full local release suite on Apple silicon reported **82 passed, 0 failed, 0 ignored** with `--no-fail-fast -- --include-ignored`. All eight Hegel properties passed 20,000 cases each with seed `20261222`. The packaged app prepared voices and OCR in an empty cache and verified them again offline. The test changes leave the app and the published 0.2.1 archive unchanged.
 
 ## Mac verification for 0.2.0
 

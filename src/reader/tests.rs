@@ -404,7 +404,7 @@ fn verify_voices_and_export_while_navigating() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let output = dir.path().join("listen.wav");
     let mut rt = ui((1080., 770.));
-    rt.click("choose-voice");
+    rt.click("audiobook");
     rt.click("prepare");
     finish_jobs(&mut rt);
     assert!(
@@ -413,7 +413,6 @@ fn verify_voices_and_export_while_navigating() -> anyhow::Result<()> {
         rt.state.audio.message
     );
     rt.click("audio-action");
-    rt.click("close-voices");
     rt.click("export");
     rt.resolve_file_dialog(Some(output.clone())).unwrap();
     rt.frame(0.016);
@@ -427,10 +426,16 @@ fn verify_voices_and_export_while_navigating() -> anyhow::Result<()> {
         "{}",
         rt.state.audio.message
     );
-    let reader = hound::WavReader::open(&output)?;
+    let mut reader = hound::WavReader::open(&output)?;
     assert_eq!(reader.spec().sample_rate, 24000);
     assert!(reader.duration() > 24000 * 8);
+    assert!(
+        reader
+            .samples::<i16>()
+            .any(|s| s.unwrap().unsigned_abs() > 500)
+    );
     let cancelled = dir.path().join("cancelled.wav");
+    rt.click("audiobook");
     rt.click("export");
     rt.resolve_file_dialog(Some(cancelled.clone())).unwrap();
     rt.frame(0.016);
@@ -512,7 +517,7 @@ fn scan_search_requires_opt_in_and_returns_to_source() -> anyhow::Result<()> {
     let pdf = dir.path().join("mixed.pdf");
     pdf_fixtures::mixed(&pdf)?;
     let mut rt = ui((1050., 750.));
-    rt.click("choose-voice");
+    rt.click("audiobook");
     rt.click("prepare-scans");
     finish_jobs(&mut rt);
     assert!(rt.state.audio.message.contains("verified"));

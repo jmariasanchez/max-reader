@@ -2,8 +2,11 @@
 # TLC writes checkpoints and counterexamples. Keep them out of the source tree.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-version=1.8.0
-sha=b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7
+# Upstream replaces the v1.8.0 assets and removes their IDs. Use the TLC
+# build tracked in the official TLA+ extension at an immutable commit.
+version=30a4862
+extension=96ad1f0b73619c56909928f4e1c2d7437060b8b3
+sha=c953c663948041f6b198935952233aacc09bef81784c929acb26eae07bedc72c
 mkdir -p target/formal
 jar=${TLA2TOOLS_JAR:-"$PWD/target/formal/tla2tools-$version.jar"}
 work=$(mktemp -d "$PWD/target/formal/run.XXXXXXXX")
@@ -18,8 +21,8 @@ verify() {
     [[ ${digest%% *} == "$sha" ]] || { echo "Unexpected TLC $version checksum" >&2; exit 1; }
 }
 if [[ ! -f $jar && -z ${TLA2TOOLS_JAR:-} ]]; then
-    curl -fsSL --proto '=https' --proto-redir '=https' --max-time 120 \
-        "https://github.com/tlaplus/tlaplus/releases/download/v$version/tla2tools.jar" \
+    curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 120 \
+        "https://raw.githubusercontent.com/tlaplus/vscode-tlaplus/$extension/tools/tla2tools.jar" \
         -o "$work/download.jar"
     verify "$work/download.jar"
     mv -n "$work/download.jar" "$jar"

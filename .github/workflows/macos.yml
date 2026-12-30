@@ -8,47 +8,89 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   HEGEL_SEED: '20261222'
   HEGEL_TEST_CASES: '1000'
   HEGEL_STATISTICS: '1'
 
 jobs:
+  lint:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &toolchain
+        name: Check Apple silicon and identify the toolchain
+        id: toolchain
+        run: |
+          test "$(uname -m)" = arm64
+          rustup show active-toolchain
+          echo "xcode=$(xcodebuild -version | tail -1)" >> "$GITHUB_OUTPUT"
+      - name: Formatting and native source checks
+        run: |
+          cargo fmt --all --check
+          /usr/bin/clang -Wall -Wextra -Werror -fsyntax-only -fobjc-arc src/media/native.m src/pdf/native.m src/speech/aac.m
+          for script in scripts/*.sh; do bash -n "$script"; done
+      # The action already keys on job, OS, architecture, rustc, manifests and locks.
+      - &rust-cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ steps.toolchain.outputs.xcode }}-${{ hashFiles('scripts/macos-build-env.sh') }}
+          cache-bin: false
+          # Keep compiled dependencies even when a later model test fails.
+          cache-on-failure: ${{ github.job == 'local-models' }}
+      - run: cargo clippy --locked --all-targets -- -D warnings
+
   source:
     runs-on: macos-15
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Toolchain and formatting
-        run: |
-          test "$(uname -m)" = arm64
-          rustup show active-toolchain
-          cargo fmt --all --check
-          /usr/bin/clang -Wall -Wextra -Werror -fsyntax-only -fobjc-arc src/media/native.m src/pdf/native.m src/speech/aac.m
-          for script in scripts/*.sh; do bash -n "$script"; done
-      - run: cargo clippy --locked --all-targets -- -D warnings
+      - *checkout
+      - *toolchain
+      - *rust-cache
       - name: Model-free tests and Hegel properties
         run: cargo test --locked --lib --bin max-reader --test transport --test beta -- --nocapture
+
+  tla:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - *checkout
       - name: Bounded TLA+ models
         run: scripts/check-tla.sh
+
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - *checkout
       - name: RustSec lockfile audit
         run: |
-          cargo install cargo-audit --version 0.22.2 --locked
-          cargo audit
+          tool=cargo-audit-x86_64-unknown-linux-gnu-v0.22.2
+          curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.22.2/$tool.tgz" \
+            -o "$RUNNER_TEMP/audit.tgz"
+          echo "ab28a1bdb54db4d5d8ad5981cf1f959410370b3d28250dbd35f6a44248620e39  $RUNNER_TEMP/audit.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/audit.tgz" -C "$RUNNER_TEMP" "$tool/cargo-audit"
+          "$RUNNER_TEMP/$tool/cargo-audit" audit
 
   local-models:
     if: github.event_name != 'pull_request'
     runs-on: macos-15
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
+      - *toolchain
+      - *rust-cache
       - name: Build and verify the ad hoc app
         run: |
-          test "$(uname -m)" = arm64
           cargo fetch --locked --target aarch64-apple-darwin
           scripts/build-macos.sh
           scripts/package-macos.sh
@@ -59,7 +101,11 @@ jobs:
           "$app" prepare
           "$app" --offline prepare
       - name: Offline narration, PDF scans and audiobook export without speakers
+        env:
+          # Use a real directory, not the macOS /var -> /private/var alias.
+          TMPDIR: ${{ runner.temp }}
         run: |
-          cargo test --release --locked --test cli --test audiobook --test beta --bin max-reader -- --include-ignored
+          source scripts/macos-build-env.sh
           cargo test --release --locked --lib pdf::tests -- --include-ignored
           cargo test --release --locked --lib speech::endurance::silent_playback -- --include-ignored
+          cargo test --release --locked --no-fail-fast --test cli --test audiobook --test beta --bin max-reader -- --include-ignored

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { chromium } from 'playwright'
+import { chromium, firefox, webkit } from 'playwright'
 
 const worker = await readFile('dist/sw.js', 'utf8')
 const cacheName = 'max-reader-shell-' + JSON.parse(worker.split('\n')[0].split(' = ')[1]).version
@@ -41,7 +41,8 @@ function report(label) {
   requests.length = 0
 }
 
-const browser = await chromium.launch({ channel: 'chrome' })
+const engine = process.argv.includes('--webkit') ? webkit : process.argv.includes('--firefox') ? firefox : chromium
+const browser = await engine.launch(engine === chromium ? { channel: 'chrome' } : {})
 try {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const origin = `http://127.0.0.1:${server.address().port}/`
@@ -51,15 +52,42 @@ try {
   const registration = await page.evaluateHandle(() => navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }))
   await page.waitForFunction(reg => reg.active?.state === 'activated' && navigator.serviceWorker.controller, registration)
   report('Install')
+  // A browser exit during activation can leave the previous shell behind.
+  const orphan = 'max-reader-shell-' + hash('interrupted activation', 'hex')
+  await page.evaluate(async name => {
+    await (await caches.open(name)).put('/index.html', new Response('obsolete'))
+  }, orphan)
   for (const tab of [page, other]) {
     await tab.waitForFunction(() => navigator.serviceWorker.controller)
-    await tab.evaluate(async () => (await import('/offline.js')).setupOffline())
+    await tab.evaluate(async () => {
+      const offline = await import('/offline.js')
+      await offline.setupOffline()
+      offline.onUpdateReady(() => { window.updateReady = true })
+    })
   }
+  assert.equal(await page.evaluate(() => window.updateReady), undefined)
+  await page.evaluate(async name => {
+    const deadline = performance.now() + 5000
+    while (await caches.has(name)) {
+      if (performance.now() > deadline) throw Error('Obsolete reader cache survived startup')
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+  }, orphan)
   // A reader with an old cached Content-Type must start even before the update.
   assert(await page.evaluate(async () => (await (await import('/core.js')).loadCore()).registry.models.length > 0))
   updating = true
   await registration.evaluate(reg => reg.update())
   await page.waitForFunction(reg => reg.waiting?.state === 'installed', registration)
+  await page.waitForFunction(() => window.updateReady)
+  assert(await other.evaluate(async () => {
+    let reported = false
+    const offline = await import('/offline.js')
+    offline.onUpdateReady(() => { reported = true })
+    return reported
+  }))
+  // An existing tab can recheck storage while a new version is waiting.
+  assert.equal(await other.evaluate(async () => (await import('/offline.js')).setupOffline()), false)
+  assert(await page.evaluate(name => caches.has(name), cacheName))
   assert(requests.some(r => r.path === '/style.css'))
   assert.deepEqual(requests.map(r => r.path).sort(), ['/sw.js', '/index.html', '/style.css', ...stale].sort())
   for (const path of stale) {

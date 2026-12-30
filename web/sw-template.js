@@ -69,15 +69,20 @@ async function install() {
   }
 }
 
+async function discardOldCaches() {
+  const names = await caches.keys()
+  // Check *after* listing. Another tab may have started an update, and its
+  // unactivated shell must survive until the last old reader closes.
+  const { active, installing, waiting } = self.registration
+  if (!active || installing || waiting || !names.includes(shellCache)) return
+  if (self.serviceWorker && self.serviceWorker !== active) return
+  await Promise.all(names.filter(name => /^max-reader-(shell|ocr)-[a-f0-9]{64}$/.test(name) &&
+    name !== shellCache && name !== ocrCache).map(name => caches.delete(name)))
+}
+
 self.addEventListener('install', event => event.waitUntil(install()))
 self.addEventListener('activate', event => event.waitUntil((async () => {
-  // Normal activation waits for old clients to close. Preserve state and any
-  // previously downloaded OCR assets when only the app shell changed.
-  for (const name of await caches.keys()) {
-    if (/^max-reader-(shell|ocr)-[a-f0-9]{64}$/.test(name) && name !== shellCache && name !== ocrCache) {
-      await caches.delete(name)
-    }
-  }
+  await discardOldCaches()
   await self.clients.claim()
 })()))
 
@@ -95,6 +100,9 @@ self.addEventListener('message', event => {
   }
   const port = event.ports[0]
   if (!port || event.data?.type !== 'max-reader:offline') return
+  // Quitting the browser during activation can strand the previous shell.
+  // Retry at reader startup without delaying or weakening the offline lock.
+  if (event.data.locked === undefined) event.waitUntil(discardOldCaches().catch(() => {}))
   changes = changes.then(async () => {
     const { locked } = event.data
     if (locked !== undefined && typeof locked !== 'boolean') throw Error('Invalid lock value.')

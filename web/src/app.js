@@ -7,7 +7,7 @@ import { within } from './voice-stream.js'
 import { ReplayBuffer } from './replay.js'
 import { PassageStore } from './passages.js'
 import { bookPassages, discardDraft, removeAudio, savedAudio, saveAudio } from './audiobook.js'
-import { setupOffline, setOffline } from './offline.js'
+import { setupOffline, setOffline, onUpdateReady } from './offline.js'
 import sample from './sample.js'
 
 const $ = id => document.getElementById(id)
@@ -1333,6 +1333,10 @@ if (!book) await run(() => openBook())
 run(refreshCache)
 setupOffline().then(value => {
   cachedShell = true
-  $('shell').textContent = 'Reader and speech runtime saved in this browser.'
+  const saved = 'Reader and speech runtime saved in this browser.'
+  $('shell').textContent = saved
   lockDisplay(value)
+  onUpdateReady(() => {
+    $('shell').textContent = saved + ' An update is ready. Close all Max Reader tabs and reopen to apply it.'
+  })
 }).catch(e => { $('shell').textContent = `Offline reader unavailable: ${e.message}` })

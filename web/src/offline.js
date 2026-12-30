@@ -65,6 +65,20 @@ export async function setupOffline() {
   return request()
 }
 
+// A waiting worker has finished saving every asset. Reading and export can
+// continue on this version until all reader tabs close.
+export function onUpdateReady(notify) {
+  const watch = () => {
+    const worker = registration.installing || registration.waiting
+    if (!worker) return
+    const report = () => { if (worker.state === 'installed') notify() }
+    worker.addEventListener('statechange', report)
+    report()
+  }
+  registration.addEventListener('updatefound', watch)
+  watch()
+}
+
 export async function setOffline(locked) {
   if (typeof locked !== 'boolean') throw Error('Choose true or false for the offline lock.')
   return request(locked)

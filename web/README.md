@@ -71,13 +71,14 @@ Measured on localhost in Chrome 159.0.8154.113. The baseline is `d5ceb48`. The 0
 
 | Workload | Before | After |
 | --- | ---: | ---: |
-| CSS-only offline update, including `sw.js` | 240 requests, 11,443,147 bytes | 3 requests, 66,919 bytes |
-| Cold install, including `sw.js` | 240 requests, 11,443,171 bytes | 242 requests, 11,598,821 bytes |
+| CSS-only offline update, including `sw.js` | 240 requests, 11,443,147 bytes | 3 requests, 67,448 bytes |
+| Cold install, including `sw.js` | 240 requests, 11,443,171 bytes | 242 requests, 11,600,021 bytes |
 | New 33,555,266-byte EPUB, bytes read by `File.arrayBuffer()` | 67,110,532 | 33,555,266 |
 | Fresh Q8 + Reuben, bytes re-read by `Blob.arrayBuffer()` for verification | 65,051,089 | 0 |
 
 - `node tests/shell-bench.mjs` counts uncompressed HTTP response bodies with browser HTTP caching disabled. On update the worker rechecks cached bytes against the new SHA-256 pins in batches, copies matches into the new shell and fetches misses. HTML is always refreshed for protected previews. The test keeps a second tab open, closes both, then reopens offline.
-- `node tests/shell-bench.mjs --stale-headers` also checks that the worker refreshes JavaScript, PDF modules and WASM with unusable content types. In this run it made six requests. Close all reader tabs and reopen to apply a waiting update. If the offline lock is on, unlock while online first.
+- `node tests/shell-bench.mjs --stale-headers` also checks that the worker refreshes JavaScript, PDF modules and WASM with unusable content types. In this run it made six requests. Add `--webkit` or `--firefox` to check those engines. The test simulates a browser exit during activation and checks that startup reclaims obsolete files while preserving a waiting update.
+- To update, turn off **Go offline** while connected. Keep the reader open while it saves the new files. In 0.2.0 and later, **Offline cache** shows when an update is ready. Close all reader tabs and reopen. If the browser quit during installation, let it finish online and reopen again. Your library and voice files are stored separately.
 - `node tests/reader-controls.mjs` checks a single PDF read and the stored SHA-256 ID. The larger measurement used a synthetic one-chapter EPUB padded with an uncompressed 32 MiB ZIP entry. Reopening it still took one read.
 - `node tests/voice-download.mjs --full-size` uses synthetic catalog-sized responses. All four initial requests remain. Offline preparation rechecks every byte with no network requests. Saving rechecks persistent storage even while the selected voice is playing in memory. The test also covers a stalled cancellation, a corrupt saved file and another tab clearing the cache.
 

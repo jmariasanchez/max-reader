@@ -1,6 +1,13 @@
 // Synchronous ABI. Views never survive a call that can grow linear memory.
 export async function loadCore() {
-  const { instance } = await WebAssembly.instantiateStreaming(fetch('/core.wasm'))
+  const response = await fetch('/core.wasm')
+  if (!response.ok) throw Error(`Could not load the reader (HTTP ${response.status}).`)
+  // Streaming rejects even a charset parameter. A previously cached response
+  // can still contain the correct module while a header fix is being installed.
+  const stream = response.headers.get('content-type')?.trim().toLowerCase() === 'application/wasm'
+  const { instance } = stream && WebAssembly.instantiateStreaming
+    ? await WebAssembly.instantiateStreaming(response)
+    : await WebAssembly.instantiate(await response.arrayBuffer())
   const w = instance.exports
   w.__wasm_call_ctors()
   const encoder = new TextEncoder(), decoder = new TextDecoder('utf-8', { fatal: true })

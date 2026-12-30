@@ -190,6 +190,19 @@ export class Narrator {
     // An explicit Save must still read, verify and repair each persistent file.
     const ready = warm && (!shared || warm.voices.has(voice))
     if (ready && !requireStorage) return this.#bind(warm, voice)
+    const finish = async session => {
+      if (requireStorage) {
+        // Each file commits separately. Clear in another tab or storage
+        // eviction can remove an earlier file while the engine is starting.
+        const saved = await keys('assets')
+        signal.throwIfAborted()
+        if (files.some(file => !saved.includes(file.key))) {
+          session.temporary = true
+          throw Error('Voice files were removed while saving. Try saving the voice again.')
+        }
+      }
+      return this.#bind(session, voice)
+    }
     let temporary = warm?.temporary || false
     const blobs = {}
     const { missing } = await this.cacheStatus(selection)
@@ -254,7 +267,7 @@ export class Narrator {
       catch (error) { pending.abort(); throw error }
     } else for (const file of files) await prepareFile(file)
     signal.throwIfAborted()
-    if (ready) return this.#bind(warm, voice)
+    if (ready) return finish(warm)
     report('Starting voice…')
     if (warm) {
       const { engine } = warm
@@ -270,7 +283,7 @@ export class Narrator {
       signal.throwIfAborted()
       warm.voices.set(voice, blobs.voice)
       warm.temporary = temporary
-      return this.#bind(warm, voice)
+      return finish(warm)
     }
     let conditions
     if (model.conditions) {
@@ -287,6 +300,6 @@ export class Narrator {
     }
     if (session.engine.device !== 'webgpu') session.blobs = null
     this.session = session
-    return this.#bind(session, voice)
+    return finish(session)
   }
 }

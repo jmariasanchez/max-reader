@@ -57,6 +57,28 @@ try {
     await prepare('Reuben', false, true)
     const repaired = requests - restored.requests
 
+    // Hold back the last download until a competing Clear removes all three
+    // completed writes. Exercise the loaded engine and a cold start separately.
+    const races = [], normal = window.fetch
+    for (const cold of [false, true]) {
+      if (cold) narrator.dispose()
+      await clearVoices()
+      window.fetch = async url => {
+        if (url.endsWith('/' + voices.Reuben.path)) {
+          const end = performance.now() + 10000
+          while ((await keys('assets')).length < 3) {
+            if (performance.now() >= end) throw Error('Missing earlier voice writes')
+            await new Promise(resolve => setTimeout(resolve, 10))
+          }
+          await clearVoices()
+        }
+        return normal(url)
+      }
+      races.push(await prepare('Reuben', false, true).then(() => '', e => e.message))
+      window.fetch = normal
+      await prepare('Reuben', false, true)
+    }
+
     // Missing the final zero must not verify against the zero-filled allocation.
     const { path, size, sha256 } = voices.Zoey
     const errors = []
@@ -73,7 +95,7 @@ try {
       new Promise(resolve => setTimeout(() => resolve('Timed out'), 3000))
     ])
     narrator.dispose()
-    return { fresh, cached, errors, offlineError, lockedRequests, restored, repaired, stalled,
+    return { fresh, cached, errors, offlineError, lockedRequests, restored, repaired, races, stalled,
       savedInvalid: (await keys('assets')).includes(sha256),
       total: model.config.size + model.tokenizer.size + model.weights.q8.size + voices.Reuben.size }
   }, process.argv.includes('--full-size'))
@@ -84,6 +106,7 @@ try {
   assert.equal(result.lockedRequests, 0)
   assert.deepEqual(result.restored, { requests: 4, saved: 4 })
   assert.equal(result.repaired, 1)
+  for (const failure of result.races) assert.match(failure, /removed while saving/)
   assert.match(result.stalled, /Unexpected download size/)
   assert.deepEqual(result.errors.map(e => e.split(':')[0]),
     ['Size or digest mismatch', 'Size or digest mismatch', 'Unexpected download size'])

@@ -27,7 +27,8 @@ const server = createServer(async ({ url }, res) => {
     path === '/style.css' && !updating ? previous : await readFile('dist' + path).catch(() => null)
   if (!data) return res.writeHead(404).end()
   requests.push({ path, bytes: Buffer.byteLength(data) })
-  const type = !updating && stale.includes(path) ? 'text/plain' : /\.m?js$/.test(path) ? 'text/javascript; charset=utf-8' :
+  const type = !updating && stale.includes(path) ? (path.endsWith('.wasm') ? 'application/wasm; charset=utf-8' : 'text/plain') :
+    /\.m?js$/.test(path) ? 'text/javascript; charset=utf-8' :
     path.endsWith('.wasm') ? 'application/wasm' : path.endsWith('.css') ? 'text/css' :
     path.endsWith('.html') ? 'text/html' : 'application/octet-stream'
   res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' }).end(data)
@@ -54,6 +55,8 @@ try {
     await tab.waitForFunction(() => navigator.serviceWorker.controller)
     await tab.evaluate(async () => (await import('/offline.js')).setupOffline())
   }
+  // A reader with an old cached Content-Type must start even before the update.
+  assert(await page.evaluate(async () => (await (await import('/core.js')).loadCore()).registry.models.length > 0))
   updating = true
   await registration.evaluate(reg => reg.update())
   await page.waitForFunction(reg => reg.waiting?.state === 'installed', registration)
@@ -63,6 +66,7 @@ try {
     const type = await page.evaluate(async ({ path, cacheName }) =>
       (await caches.match(path, { cacheName })).headers.get('content-type'), { path, cacheName })
     assert.match(type, path.endsWith('.wasm') ? /^application\/wasm/ : /^text\/javascript/)
+    if (path.endsWith('.wasm')) assert.equal(type, 'application/wasm')
   }
   report('CSS update')
   // Closing a second tab must not change a running reader's files. Reopen

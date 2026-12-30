@@ -26,9 +26,10 @@ async function reuse(cacheName, path) {
     if (response?.status !== 200 || response.redirected || response.url !== self.location.origin + path) return
     // A deployment can correct headers without changing the file's digest.
     // Module scripts, streaming WASM and styles need a usable content type.
-    const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
+    const contentType = response.headers.get('content-type')?.trim().toLowerCase()
+    const type = contentType?.split(';')[0].trim()
     if (/\.m?js$/.test(path) && type !== 'text/javascript' && type !== 'application/javascript') return
-    if (path.endsWith('.wasm') && type !== 'application/wasm') return
+    if (path.endsWith('.wasm') && contentType !== 'application/wasm') return
     if (path.endsWith('.css') && type !== 'text/css') return
     // CacheStorage is writable by the page. Verify against the incoming pin,
     // keeping the original response (including its URL and MIME type) intact.

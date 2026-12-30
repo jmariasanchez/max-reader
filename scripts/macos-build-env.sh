@@ -3,6 +3,11 @@
 # remap flags make Cargo compile the entire dependency graph a second time.
 SDKROOT=$(xcrun --sdk macosx --show-sdk-path)
 export SDKROOT
+# Some PATH wrappers write diagnostics during compiler feature probes. That
+# disables source-path remapping in native dependencies such as aws-lc-sys.
+CC=${CC:-$(xcrun --sdk macosx --find clang)}
+CXX=${CXX:-$(xcrun --sdk macosx --find clang++)}
+export CC CXX
 export LIBRARY_PATH="$SDKROOT/usr/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
 target=${CARGO_TARGET_DIR:-target}
 if [[ $target != /* ]]; then target="$PWD/$target"; fi

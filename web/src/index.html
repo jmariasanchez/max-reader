@@ -15,23 +15,24 @@
   <!-- icons -->
   <header>
     <div class="cluster">
-      <button id="library" title="Library" aria-label="Library"><img src="/mark.svg" width="28" height="28" alt="Max Reader"><i data-icon="library"></i><span>Library</span></button>
-      <button id="open" title="Open a PDF or EPUB"><i data-icon="plus"></i>Open book</button>
+      <button id="library" title="Library" aria-label="Max Reader library"><img src="/mark.svg" width="28" height="28" alt=""><span>Max Reader</span><i data-icon="chevron-down"></i></button>
+      <button id="open" title="Open a PDF or EPUB" aria-label="Open book"><i data-icon="folder-open"></i><span>Open<span class="bookWord"> book</span></span></button>
     </div>
     <div class="cluster">
-      <button id="locked" title="Offline lock" hidden><i data-icon="cloud-off"></i></button>
-      <button id="search" title="Search book (Ctrl or ⌘ F)"><i data-icon="search"></i></button>
-      <button id="bookmark" title="Bookmark passage (B)" aria-pressed="false"><i data-icon="bookmark"></i></button>
+      <button id="locked" title="Offline lock" aria-label="Offline lock" hidden><i data-icon="cloud-off"></i></button>
+      <button id="search" title="Search book (Ctrl or ⌘ F)" aria-label="Search book"><i data-icon="search"></i></button>
+      <button id="bookmark" title="Bookmark passage (B)" aria-label="Bookmark passage" aria-pressed="false"><i data-icon="bookmark"></i></button>
       <button id="export" title="Export audiobook" aria-label="Export audiobook"><i data-icon="download"></i><span>Export audiobook</span></button>
       <button id="options" title="Reading settings" aria-label="Reading settings">Aa</button>
     </div>
-    <input id="file" type="file" accept=".pdf,.epub" hidden>
+    <input id="file" type="file" accept=".pdf,.epub,application/pdf,application/epub+zip" hidden>
   </header>
   <main>
     <div id="heading">
       <!-- ferry -->
       <h1 id="title">The Night Ferry</h1>
       <div id="label"></div>
+      <p id="temporary" hidden>Storage unavailable. This book and your place are only available in this tab.</p>
     </div>
     <article id="pages" aria-label="Reading text"></article>
     <div id="scan" hidden>
@@ -44,28 +45,42 @@
     <div id="facsimile"></div>
   </main>
   <footer>
-    <button id="cancelBatch" hidden>Cancel scan</button>
-    <output id="notice" hidden></output>
+    <div id="feedback">
+      <output id="notice" hidden></output>
+      <button id="cancelBatch" hidden>Cancel scan</button>
+      <button id="cancelOpen" hidden>Cancel</button>
+      <button id="cancelLoad" hidden>Cancel</button>
+      <button id="retry" hidden>Try again</button>
+      <button id="localRetry" hidden>Use device voice</button>
+      <progress id="loadProgress" max="100" aria-label="Loading progress" hidden></progress>
+    </div>
     <div id="player" role="group" aria-label="Narration">
-      <div class="range">
-        <button id="prev" title="Previous passage (Left arrow)"><i data-icon="skip-back"></i></button>
-        <input aria-label="Passage in book" id="seek" type="range" min="0" max="1" value="0">
-        <button id="next" title="Next passage (Right arrow)"><i data-icon="skip-forward"></i></button>
+      <div class="position">
+        <button id="chapter" title="Contents and bookmarks"><i data-icon="list"></i><span id="unit"></span><span id="sectionNumber" aria-live="polite"></span><i data-icon="chevron-down"></i></button>
+        <div class="range">
+          <button id="prev" title="Previous passage (Left arrow)" aria-label="Previous passage"><i data-icon="skip-back"></i></button>
+          <input aria-label="Passage in book" id="seek" type="range" min="0" max="1" value="0">
+          <button id="next" title="Next passage (Right arrow)" aria-label="Next passage"><i data-icon="skip-forward"></i></button>
+        </div>
       </div>
-      <button id="chapter" title="Contents and bookmarks"><i data-icon="list"></i><span id="unit"></span><span id="sectionNumber" aria-live="polite"></span><i data-icon="chevron-down"></i></button>
+      <button id="voice" title="Narrator" aria-labelledby="voiceAction voiceName voiceState">
+        <span class="srOnly" id="voiceAction">Narrator</span>
+        <span id="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+        <span class="voiceLabel">
+          <span id="voiceName">Reuben</span>
+          <span class="voiceStatus"><span id="voiceDownload" hidden><i data-icon="download"></i></span><span id="voiceState"></span></span>
+        </span>
+      </button>
       <nav aria-label="Book navigation">
         <button id="back"><i data-icon="chevron-left"></i><span>Previous</span></button>
         <button id="play" title="Play (Space)" disabled><i data-icon="play"></i></button>
         <button id="forward"><span>Next</span><i data-icon="chevron-right"></i></button>
       </nav>
-      <div class="cluster end">
-        <button id="voice" title="Narrator"><i data-icon="audio-lines"></i><span id="voiceName">Reuben</span></button>
-        <button id="speed" title="Playback speed">1×</button>
-      </div>
+      <button id="speed" title="Playback speed">1×</button>
     </div>
   </footer>
   <dialog id="drawer" aria-labelledby="panelTitle">
-    <div class="dialogTop"><h2 id="panelTitle"></h2><button id="close" title="Close"><i data-icon="x"></i></button></div>
+    <div class="dialogTop"><h2 id="panelTitle"></h2><button id="close" title="Close" aria-label="Close"><i data-icon="x"></i></button></div>
     <div class="panels">
       <section id="libraryPanel" hidden>
         <button id="addBook" class="action"><i data-icon="plus"></i>Open PDF or EPUB</button>
@@ -79,8 +94,24 @@
       <section id="searchPanel" hidden><input id="query" type="search" placeholder="Find in this book" aria-label="Search text"><div id="results"></div></section>
       <section id="speedPanel" hidden><label for="rate">Speed <output id="multiple"></output></label><input id="rate" type="range" min="0.5" max="2.5" step="0.1" value="1"><button id="normal" class="action">Reset to 1×</button></section>
       <section id="voicePanel" hidden>
-        <label for="speaker">Voice</label><select id="speaker"></select>
-        <button class="action" id="preview"><i data-icon="volume-2"></i>Preview voice</button>
+        <div class="voiceTools">
+          <label for="speaker">Voice</label>
+          <button id="manageVoice"><i data-icon="download"></i>Offline voices</button>
+        </div>
+        <select id="speaker"></select>
+        <p id="voiceInfo"></p>
+        <div class="pair">
+          <button class="action" id="preview"><i data-icon="play"></i>Preview voice</button>
+          <button class="action" id="testSound"><i data-icon="volume-2"></i>Test sound</button>
+        </div>
+        <div id="deviceOption" hidden>
+          <h3>Listen without a download</h3>
+          <p id="deviceInfo"></p>
+          <button class="action" id="device"><i data-icon="smartphone"></i>Use device voice</button>
+        </div>
+        <details><summary>No sound?</summary>
+          <p>Tap Test sound for a short tone. If it’s silent, check media volume and the selected speaker, headphones or Bluetooth device. If the tone plays, try Preview voice.</p>
+        </details>
       </section>
       <section id="settingsPanel" hidden>
         <label for="size">Text size <output id="pixels"></output></label><input id="size" type="range" min="16" max="32" step="1" value="21">
@@ -106,7 +137,8 @@
         </details>
         <details id="privacy"><summary>Privacy &amp; local data</summary>
           <p>Your books, scans, searches and audio are processed here, not uploaded. Books, reading history, bookmarks, voice files and saved audiobooks stay in this browser profile. Anyone using this profile can open them.</p>
-          <p>Recent speech uses 16 MiB in memory and up to 256 MiB of browser storage. Clear it under Developer mode &gt; Offline cache. Remove a saved audiobook or discard its draft under Export. Download a copy before clearing browser data.</p>
+          <p>Recent speech uses 16 MiB in memory and up to 256 MiB of browser storage. Clear it under Offline cache. Remove a saved audiobook or discard its draft under Export. Download a copy before clearing browser data.</p>
+          <p>If you choose a device voice, your browser reads each passage using a voice it identifies as local. Max Reader never selects a remote system voice.</p>
           <p>Vercel serves the reader and optional OCR files. Hugging Face serves public voices and models when requested. Those services receive network information such as your IP address and the requested file, not the text you read. Gated checkpoints are local imports only.</p>
           <p>Use Offline cache to remove saved voices. To remove your entire local library and settings, clear this site’s data in your browser. Keep your original files separately.</p>
         </details>
@@ -126,20 +158,21 @@
             <div id="files"></div>
           </details>
           <p id="cacheStatus"></p>
-          <details id="storage"><summary>Offline cache</summary>
+          <details><summary>Short audio clips</summary>
+            <p>WAV, up to 20 minutes.</p>
+            <button class="action" id="wav">Export passage</button><button class="action" id="chapterWav">Export section</button>
+          </details>
+        </details>
+        <details id="storage"><summary>Offline cache</summary>
             <p id="shell">Checking offline reader…</p>
             <button class="action" id="save">Save selected voice</button>
+            <button class="action" id="cancelSave" hidden>Cancel voice setup</button>
             <label class="check"><input type="checkbox" id="lock" autocomplete="off" disabled>Go offline</label>
             <p>Blocks new network requests. Only previously saved assets and local files will work.</p>
             <p id="voiceStorage"></p>
             <button class="action" id="clearVoices" disabled>Clear saved voices</button>
             <p id="passageStorage"></p>
             <button class="action" id="clearPassages" disabled>Clear recent speech</button>
-          </details>
-          <details><summary>Short audio clips</summary>
-            <p>WAV, up to 20 minutes.</p>
-            <button class="action" id="wav">Export passage</button><button class="action" id="chapterWav">Export section</button>
-          </details>
         </details>
       </section>
       <section id="scanDeveloperPanel" hidden>

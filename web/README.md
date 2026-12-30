@@ -6,7 +6,13 @@ Start with *The Night Ferry*, choose **Open book** (Ctrl/Cmd O), drop a local EP
 
 Page turns and narration skip sections without text. If a PDF only has scans, turn through it and choose **Scan page** where you want to read. An exact jump can also land on a page without text. The reader only shows the original image if you ask for **View original** in **Aa → Scanned pages**. It reads visible PDF text and choice fields when available, excluding password fields.
 
-Space plays or pauses. Left and right move by passage, Shift + left or right turns a page or chapter, B bookmarks, Ctrl/Cmd F searches, and Escape closes a panel or stops narration. Click the narrator to choose or preview a voice. **Aa** opens reading settings for text size, theme and typeface. Expand **Developer mode** there for models, offline storage, scan tools and short audio clips. No book content is sent to a service.
+Space plays or pauses. Left and right move by passage, Shift + left or right turns a page or chapter, B bookmarks, Ctrl/Cmd F searches, and Escape closes a panel or stops narration. On a phone, the small arrows beside the slider move by passage. The arrows beside Play turn pages or chapters. Release the slider to start at the new position.
+
+**Listen on a phone.** Tap Play to hear the highlighted passage. The default Reuben voice needs a 65.1 MB download the first time. You can cancel during setup. Tap the narrator for **Preview voice**, **Test sound** or **Offline voices**. If the browser reports a matching local voice, **Use device voice** starts reading without a model download. This choice is for live reading only. On browsers without word positions it resumes from the beginning of the passage. Exports use the selected reader voice.
+
+**If you hear nothing**, run **Test sound**. This plays a short tone through the same audio path without opening the microphone, downloading anything or moving your place. Check the media volume and selected output, including headphones or Bluetooth. If the tone plays, try **Preview voice**. After an interruption, tap **Try again** to continue at the highlighted passage.
+
+**Aa** opens reading settings for text size, theme and typeface. Expand **Developer mode** there for models, scan tools and short audio clips. **Offline cache** has its own section. No book content is sent to a service.
 
 **Privacy & local data** in Settings explains browser-profile access, Vercel requests and public model downloads from Hugging Face. **Offline cache** shows saved speech bytes. Clearing voices stops narration and removes the cached model files after confirmation, without clearing books, bookmarks or OCR. Clear this site’s browser data to remove the entire library. Always retain original files.
 
@@ -19,10 +25,10 @@ npm ci --ignore-scripts
 npm run check
 npm run build
 npm test
-node tests/reader-layout.mjs
+# To repeat just the mobile checks, including the reader layout
+npm run test:mobile
 python3 -m http.server 4781 --bind 127.0.0.1 --directory dist
 # Another terminal, also from web/:
-node tests/reader.mjs http://127.0.0.1:4781
 node tests/beta.mjs http://127.0.0.1:4781 chrome
 # Optional browser coverage:
 npx playwright install firefox webkit
@@ -30,14 +36,32 @@ node tests/beta.mjs http://127.0.0.1:4781 firefox
 node tests/beta.mjs http://127.0.0.1:4781 webkit
 ```
 
-Use a clean build directory. Use localhost or HTTPS for WebCrypto, AudioWorklet and service workers. Browser tests use installed Chrome. The reader integration test downloads real Apache-licensed speech assets into a fresh browser context, not into `dist`. Only deploy `dist/`, never a model directory, a workspace or an authenticated browser profile. The static `vercel.json` is copied there during the build.
+Use a clean build directory. Use localhost or HTTPS for WebCrypto, AudioWorklet and service workers. Browser tests use installed Chrome. The beta integration test downloads real Apache-licensed speech assets into a fresh browser context. Only deploy `dist/`, never a model directory, a workspace or an authenticated browser profile. The static `vercel.json` is copied there during the build.
+
+### Mobile regression checks
+
+`npm run test:mobile` uses generated files and a controlled speech worker. It covers PDF compatibility, an interrupted file read, storage failures, small screens, blocked audio, silent output, worker cancellation, stalled rendering, interruption recovery and saved WAV playback. It samples the live AudioWorklet output independently of the Play button. The following runs also exercise the pinned public 31M model locally. Set `PUBLIC_31M` to a folder containing `config.json`, `tokenizer.json`, `model.q8.gguf` and `default-voice.safetensors`.
+
+```sh
+node tests/mobile-playback.mjs chrome "$PUBLIC_31M"
+node tests/mobile-playback.mjs webkit "$PUBLIC_31M"
+node tests/mobile-playback.mjs firefox "$PUBLIC_31M"
+```
+
+On December 30, 2026, the real Q8 voice produced measurable 48 kHz worklet output in Chrome, WebKit and Firefox with touch profiles. A separate local WKWebView harness opened a generated EPUB and PDF through Files on the iPhone 16e (iOS 18.5) and iPhone 17 (iOS 26.3) simulators. Both used CPU speech, including the simulator advertising WebGPU. The installed-voice pause, resume and seek check ran on iOS 18.5.
+
+The Chrome CPU run of `tests/endurance.mjs --full --cpu` used the public Reuben voice and the pinned Project Gutenberg text described below. All 1,718 passages across 12 chapters produced matching cues. The 2 h 27 min 34.4 s WAV had zero silent passages and zero clipped samples. This measures generation and export on a Mac.
+
+For a release, also listen on physical iOS and Android phones. Open a local PDF and EPUB, try first playback and a saved voice offline, then pause, seek, background the reader, interrupt audio and return. Check the ringer switch, media volume, speaker and Bluetooth routes. The automated checks can measure samples leaving the worklet but cannot establish what the speakers produced. The older `reader.mjs`, `audiobook.mjs` and `book-flow.mjs` preview scripts refer to controls from previous layouts.
 
 ## Decisions and boundaries
 
 - `core/` is capability-free Blood, compiled to an import-free wasm32 cdylib. Pure reducers own position bounds, passage stepping, bookmarks and MRU history, playback transitions, source permissions, digest/size decisions, a pinned registry, UTF-8 segmentation and a folded substring index. `src/core.js` owns WASM buffer lifetimes. Browser state is persisted by `store.js` using IndexedDB. Search returns up to 100 matching passages, not full-text ranking. The UI uses DOM text, native forms, dialogs and ranges instead of the `pkg/ui/web` scene's 12-plane frame ABI, canvas renderer and separate accessibility projection. This keeps text selectable and reflow native. No comparative UI benchmark is claimed.
 - `documents.js` adapts files to sections, outline and optional rendering. The native `pkg/pdf` probe returned 134 bytes of glyph codes rather than `Café 世界` on the two-page Unicode fixture and no raster image for scan pages. PDF.js decoded the text, resolved named destinations and rendered the scans. A 2,000-page mixed PDF extracted in 230 ms in one isolated Chrome run. Password-protected PDFs must be unlocked separately. Complex columns, math and reading order can be imperfect.
 - The ZIP/XML WASM spike read two EPUB spine items in 221,628 bytes of standalone WASM. In the shipped core, `pkg/zip` and `pkg/xml` verify and locate the container and OPF for archives up to 32 MiB. Larger files stay out of linear memory. Bounded fflate extraction selects HTML and navigation files, then inert HTML templates and DOMParser recover text, spine order, EPUB 3 nav and NCX. Not a fixed-layout or DRM reader. Input limit 512 MiB. Large books are processed eagerly and can exceed available memory.
-- `speech.js` loads public files in parallel, verifies each one, then gives local Blob URLs to the official `phonon-tts@0.10.0` worker. Public Q8 tries hardware WebGPU, otherwise single-thread WASM. Q4K and gated models stay on CPU. There are no shared-memory threads or COOP/COEP requirements. A GPU failure before the first PCM can retry from verified bytes on CPU. An interrupted passage is not replayed after output begins. Public voice changes reuse the loaded model. Developer mode shows the chosen backend.
+- The app hashes the same bytes it parses and yields between batches during import. PDF.js uses the legacy main and worker builds for older WebKit. A single IndexedDB transaction records the book file, library entry and last-open pointer. If storage fails, the tab can still display and narrate the book. The search index is built on the first query.
+- `speech.js` verifies public files before handing Blob URLs to the `phonon-tts@0.10.0` worker. Mobile, touch, coarse-pointer and narrow layouts use single-thread CPU/WASM. Public Q8 on other desktops can use hardware WebGPU. Q4K and gated models always use CPU. A failed or silent GPU generation can retry on CPU from verified bytes only before audio is released. Invalid or silent speech cannot become a successful cached passage. An explicit offline save must succeed in storage. Live public speech can continue in memory when storage fails.
+- `output.js` requests a playback session on the initial tap and checks the audio context again after voice setup. The worklet resamples 24 kHz speech to the device rate and reports levels and gaps in synthesis. Timeouts and interrupted audio return control to the reader. The optional device narrator uses only voices the browser identifies as local and matching the selected language.
 - `output.js` groups English abbreviation fragments for narration without renumbering bookmarks, and prepares at most one passage ahead. `player.js` signals highlights on the first rendered sample, passes through 1× audio, and matches overlapping waveforms to preserve pitch from 0.5× to 2.5×. `app.js` handles Media Session. Quick passage and section downloads are limited to 20 minutes. All WAV exports use original-speed mono audio. No M4A.
 - The shell precaches PDF support, fonts and only the compatible speech runtime, selected with Phonon’s SIMD probe. This avoids a redundant 5.38 MB or larger download. The service worker enforces the persisted offline lock across restarts. Speech weights stay in IndexedDB. Optional OCR assets use the versioned OCR cache, not the shell. Browser eviction, private mode, low quota or a different deployment origin can make a cache unavailable.
 

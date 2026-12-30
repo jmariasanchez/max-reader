@@ -13,6 +13,7 @@ class ReaderOutput extends AudioWorkletProcessor {
     this.phase = this.count = 0
     this.offset = 0
     this.rate = 1
+    this.peak = this.meterFrames = this.waitFrames = 0
     this.notice = 'start'
     this.port.onmessage = ({ data }) => {
       if (this.stopped) return
@@ -21,6 +22,7 @@ class ReaderOutput extends AudioWorkletProcessor {
         this.first = this.last = null
       } else if (Number.isFinite(data.rate)) {
         this.rate = Math.min(2.5, Math.max(0.5, data.rate))
+        if (data.meter) this.meter = true
       } else if (data.end) this.end = true
       else if (data.length || Number.isFinite(data.boundary)) {
         const item = { data }
@@ -118,19 +120,35 @@ class ReaderOutput extends AudioWorkletProcessor {
         this.phase -= this.count
         this.count = 0
         if (!this.prepare()) {
-          if (!this.end) return true
+          if (!this.end) {
+            // A slow voice can run out of queued PCM. Tell the UI that the
+            // graph is still alive without claiming to have played a sample.
+            if (this.meter && (this.waitFrames += out.length - i) >= sampleRate / 2) {
+              this.port.postMessage({ level: 0, waiting: true })
+              this.waitFrames = 0
+            }
+            return true
+          }
           this.port.postMessage('drained')
           this.stopped = true
           return false
         }
+        this.waitFrames = 0
       }
       if (this.notice) {
         this.port.postMessage(this.notice)
         this.notice = null
       }
-      // Resample only if the device couldn't open the requested 24 kHz context.
+      // The device output clock runs independently of the 24 kHz voice.
       const k = Math.floor(this.phase), x = this.hop[k]
       out[i] = k === this.phase || k + 1 === this.count ? x : x + (this.hop[k + 1] - x) * (this.phase - k)
+      if (this.meter) {
+        this.peak = Math.max(this.peak, Math.abs(out[i]))
+        if (++this.meterFrames >= sampleRate / 10) {
+          this.port.postMessage({ level: this.peak })
+          this.peak = this.meterFrames = 0
+        }
+      }
       this.phase += 24000 / sampleRate
     }
     return true

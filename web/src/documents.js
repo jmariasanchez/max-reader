@@ -9,12 +9,46 @@ function label(text) {
   return clean(text).replace(/\s+/g, ' ').trim().match(/^.{0,512}/u)[0]
 }
 
-export async function openDocument(file, manifest) {
-  if (!/\.(epub|pdf)$/i.test(file.name)) throw Error('Choose a PDF or EPUB file.')
+export async function openDocument(file, manifest, { identify, signal, progress } = {}) {
+  const ext = file.name.match(/\.(epub|pdf)$/i)?.[1].toLowerCase()
+  const kind = ext || ({ 'application/pdf': 'pdf', 'application/epub+zip': 'epub' })[file.type]
+  if (!kind) throw Error('Choose a PDF or EPUB file.')
   if (file.size > 512 * MiB) throw Error('Choose a book smaller than 512 MiB.')
-  const data = new Uint8Array(await file.arrayBuffer())
-  const title = label(file.name.replace(/\.[^.]+$/, '')) || 'Untitled'
-  return /\.pdf$/i.test(file.name) ? openPdf(data, title) : openEpub(data, title, manifest)
+  signal?.throwIfAborted()
+  // A cloud file provider can keep arrayBuffer pending after the reader
+  // cancels. Release the UI immediately and ignore a late result.
+  let cancel
+  const canceled = new Promise((_, reject) => {
+    cancel = () => reject(signal.reason)
+    signal?.addEventListener('abort', cancel, { once: true })
+  })
+  try {
+    return await Promise.race([read(), canceled])
+  } finally { signal?.removeEventListener('abort', cancel) }
+
+  async function read() {
+    const data = new Uint8Array(await file.arrayBuffer())
+    signal?.throwIfAborted()
+    return parseDocument(data, kind, file.name, manifest, identify, signal, progress)
+  }
+}
+
+async function parseDocument(data, kind, name, manifest, identify, signal, progress) {
+  // PDF.js transfers this buffer to its worker. Hash it first so phone file
+  // providers only have to supply the book once.
+  await identify?.(data)
+  signal?.throwIfAborted()
+  const title = label(name.replace(/\.[^.]+$/, '')) || 'Untitled'
+  let last = 0
+  const advance = async (n, total) => {
+    signal?.throwIfAborted()
+    if (!progress || (n !== 1 && n !== total && performance.now() - last < 100)) return
+    progress(`${kind === 'pdf' ? 'Page' : 'Chapter'} ${n} of ${total}`, n / total)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    signal?.throwIfAborted()
+    last = performance.now()
+  }
+  return kind === 'pdf' ? openPdf(data, title, advance, signal) : openEpub(data, title, manifest, advance)
 }
 
 async function pdfOutline(pdf) {
@@ -197,14 +231,17 @@ function pdfNarration(raw, lines, index, margins, scanMargins) {
   return ordered.map(line => line.text.trim()).join('\n')
 }
 
-async function openPdf(data, fallback) {
+async function openPdf(data, fallback, advance, signal) {
   const { getDocument, GlobalWorkerOptions } = await import('/vendor/pdf/pdf.mjs')
+  signal?.throwIfAborted()
   const base = '/vendor/pdf/'
   GlobalWorkerOptions.workerSrc = base + 'pdf.worker.mjs'
   const task = getDocument({
     data, cMapUrl: base + 'cmaps/', standardFontDataUrl: base + 'standard_fonts/',
     wasmUrl: base + 'wasm/', iccUrl: base + 'iccs/',
   })
+  const cancel = () => task.destroy().catch(() => {})
+  signal?.addEventListener('abort', cancel, { once: true })
   try {
     const pdf = await task.promise
     const metadata = await pdf.getMetadata().catch(() => null)
@@ -220,6 +257,7 @@ async function openPdf(data, fallback) {
       sections.push(section)
     }
     for (let n = 1; n <= pdf.numPages; n++) {
+      await advance(n, pdf.numPages)
       // Keep page numbers and outline targets intact if one page cannot be read.
       let page, text = '', fields = '', lines = []
       try {
@@ -264,12 +302,13 @@ async function openPdf(data, fallback) {
         page.cleanup()
       }
     }
-    return { title, sections, outline, render, scanText, suppressScanEdges, close: () => task.destroy() }
+    return { title, sections, outline, render, scanText, suppressScanEdges,
+      bytes: async () => (await pdf.getData()).buffer, close: () => task.destroy() }
   } catch (error) {
-    await task.destroy()
+    if (!signal?.aborted) await task.destroy()
     if (error.name === 'PasswordException') throw Error('Please unlock this PDF before opening it.')
     throw error
-  }
+  } finally { signal?.removeEventListener('abort', cancel) }
 }
 
 // EPUB references are ZIP keys only. Decode before checking for directory escapes.
@@ -346,7 +385,7 @@ function chapter(bytes, name, number) {
   return { label: name || heading || title || `Chapter ${number}`, text }
 }
 
-async function openEpub(data, fallback, manifest) {
+async function openEpub(data, fallback, manifest, advance) {
   const { unzipSync } = await import('/vendor/fflate.js')
   // Filter before inflation. Media and other unrelated entries never need decoding.
   let remaining = 128 * MiB
@@ -391,7 +430,11 @@ async function openEpub(data, fallback, manifest) {
     .map(ref => items.get(ref.getAttribute('idref'))).filter(Boolean)
   const files = read([...nav, ...ncx, ...spine], 32 * MiB)
   const labels = chapterLabels([...nav, ...ncx], files)
-  const sections = spine.filter(name => files[name]).map((name, i) => chapter(files[name], labels.get(name), i + 1))
+  const sections = []
+  for (const [i, name] of spine.entries()) {
+    await advance(i + 1, spine.length)
+    if (files[name]) sections.push(chapter(files[name], labels.get(name), sections.length + 1))
+  }
   if (!sections.length) throw Error('No readable HTML chapters in this EPUB.')
   const outline = sections.map(({ label }, index) => ({ label, index }))
   return { title, sections, outline }

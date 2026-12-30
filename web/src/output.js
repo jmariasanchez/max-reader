@@ -17,48 +17,116 @@ export function* narration(entries, start, lang) {
   }
 }
 
+// WebKit can route Web Audio as ambient sound, subject to the ringer switch.
+// Only request a media session in response to an explicit playback action.
+export function playbackSession(active) {
+  try {
+    if (navigator.audioSession) navigator.audioSession.type = active ? 'playback' : 'auto'
+  } catch { /* Older browsers can expose a read-only or partial API. */ }
+}
+
+const interrupted = 'Audio was interrupted. Tap Play to continue from here.'
+
 // One node per playback session. A seek detaches both current and prefetched audio.
 export class Output {
-  async unlock() {
-    if (!this.ctx) {
-      this.ctx = new AudioContext({ sampleRate: 24000 })
-      this.module = this.ctx.audioWorklet.addModule('/player.js')
-    }
-    await Promise.all([this.ctx.resume(), this.module])
+  reset() {
+    if (this.ctx && this.ctx.state !== 'closed') this.ctx.close().catch(() => {})
+    this.ctx = this.module = this.changing = null
   }
-  pause(paused) { return paused ? this.ctx.suspend() : this.ctx.resume() }
+  idle() {
+    if (this.changing) this.reset()
+    else if (this.ctx?.state === 'running') this.ctx.suspend().catch(() => {})
+    playbackSession(false)
+  }
+  async #change(operation, signal, expected) {
+    let timer
+    this.changing = operation
+    try {
+      await Promise.race([operation, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Error(interrupted)), 6000)
+      })])
+      signal?.throwIfAborted()
+      if (this.ctx?.state !== expected) throw Error(interrupted)
+    } finally {
+      clearTimeout(timer)
+      if (this.changing === operation) this.changing = null
+    }
+  }
+  async unlock(signal) {
+    signal?.throwIfAborted()
+    playbackSession(true)
+    try {
+      if (!this.ctx || this.ctx.state === 'closed') {
+        // The worklet resamples from 24 kHz. Let the device choose its output rate.
+        this.ctx = new AudioContext()
+        if (!this.ctx.audioWorklet) throw Error('Audio playback requires a browser with AudioWorklet on HTTPS.')
+        this.module = this.ctx.audioWorklet.addModule('/player.js')
+      }
+      // resume() must run in the tap handler, before any async voice setup.
+      await this.#change(Promise.all([this.ctx.resume(), this.module]), signal, 'running')
+      this.paused = false
+    } catch (error) {
+      signal?.throwIfAborted()
+      this.reset()
+      if (error.name === 'InvalidStateError' || /AudioDestinationNode/i.test(error.message)) throw Error(interrupted)
+      throw error
+    }
+  }
+  async pause(paused, signal) {
+    if (this.changing) return this.changing
+    if (!paused) return this.unlock(signal)
+    this.paused = true
+    await this.#change(this.ctx.suspend(), signal, 'suspended')
+    playbackSession(false)
+  }
   speed(rate) {
     this.rate = rate
     this.node?.port.postMessage({ rate })
   }
-  async play(engine, passages, signal, started) {
+  async play(engine, passages, parent, started, level) {
+    const controller = new AbortController()
+    const signal = AbortSignal.any([parent, controller.signal])
     signal.throwIfAborted()
-    const node = this.node = new AudioWorkletNode(this.ctx, 'reader-output', { outputChannelCount: [1] })
-    node.connect(this.ctx.destination)
-    node.port.postMessage({ rate: this.rate || 1 })
+    // A phone may suspend an idle context while the first voice downloads.
+    if (this.ctx.state && this.ctx.state !== 'running') await this.unlock(signal)
+    signal.throwIfAborted()
+    const ctx = this.ctx
+    const node = this.node = new AudioWorkletNode(ctx, 'reader-output', { outputChannelCount: [1] })
+    node.connect(ctx.destination)
+    node.port.postMessage({ rate: this.rate || 1, meter: true })
     const ends = []
-    let rendered = -1, wake, failure, drained = false
+    let rendered = -1, wake, lastRender = performance.now(), drained = false
     const cancel = () => {
       node.port.postMessage({ stop: true })
       node.disconnect()
       wake?.()
     }
-    node.onprocessorerror = () => { failure = Error('Audio playback failed.'); wake?.() }
+    const fail = error => controller.abort(error)
+    const checkState = () => {
+      if (!this.paused && ctx.state !== 'running') fail(Error(interrupted))
+    }
+    ctx.addEventListener?.('statechange', checkState)
+    globalThis.addEventListener?.('pageshow', checkState)
+    // A worklet can stop rendering even though the browser reports "running".
+    const watchdog = setInterval(() => {
+      if (this.paused) lastRender = performance.now()
+      else if (performance.now() - lastRender > 6000) fail(Error(interrupted))
+    }, 1000)
+    node.onprocessorerror = () => fail(Error('Audio playback failed. Tap Play to try again.'))
     node.port.onmessage = ({ data }) => {
       if (signal.aborted) return
+      lastRender = performance.now()
+      if (data.level != null) { level?.(data.level, data.waiting); return }
       if (data === 'drained') drained = true
       else if (data === 'start' || Number.isInteger(data.boundary)) {
         rendered++
         try { started(data === 'start' ? undefined : data.boundary, ends.shift()) }
-        catch (error) { failure = error }
+        catch (error) { fail(error) }
       }
       wake?.()
     }
     signal.addEventListener('abort', cancel, { once: true })
-    const check = () => {
-      signal.throwIfAborted()
-      if (failure) throw failure
-    }
+    const check = () => signal.throwIfAborted()
     const wait = async condition => {
       check()
       while (!condition()) {
@@ -92,6 +160,9 @@ export class Output {
       node.port.postMessage({ end: true })
       await wait(() => drained)
     } finally {
+      clearInterval(watchdog)
+      ctx.removeEventListener?.('statechange', checkState)
+      globalThis.removeEventListener?.('pageshow', checkState)
       signal.removeEventListener('abort', cancel)
       if (!drained && !signal.aborted) cancel()
       node.disconnect()

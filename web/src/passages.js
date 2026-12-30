@@ -100,8 +100,10 @@ export class PassageStore {
     }
     const db = await this.#database()
     const chunks = await result(db.transaction('audio').objectStore('audio').get(id))
+    // Older builds cached silent generations as successful passages.
     if (Array.isArray(chunks) && chunks.length && chunks.every(pcm =>
-      pcm instanceof Float32Array && pcm.length && pcm.every(Number.isFinite))) {
+      pcm instanceof Float32Array && pcm.length && pcm.every(Number.isFinite)) &&
+      chunks.some(pcm => pcm.some(x => Math.abs(x) > 0.0001))) {
       return { id, chunks, db }
     }
     return { id }

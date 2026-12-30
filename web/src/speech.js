@@ -1,4 +1,5 @@
 import { get, put, keys, digest } from './store.js'
+import { checkedSpeech, speechDevice, within } from './voice-stream.js'
 
 export function assets(registry, { model, quant, voice }) {
   const make = (repo, file, role) => ({
@@ -13,8 +14,8 @@ export function assets(registry, { model, quant, voice }) {
 }
 
 async function verify(core, file, blob, previous) {
-  const invalid = () => Error(`Size or digest mismatch: ${file.path}. Use the pinned revision.`)
-  if (file.size !== blob.size) throw invalid()
+  const invalid = () => new DOMException(`Size or digest mismatch: ${file.path}. Use the pinned revision.`, 'DataError')
+  if (!(blob instanceof Blob) || file.size !== blob.size) throw invalid()
   const data = await blob.arrayBuffer()
   const hash = await digest(data)
   // Non-LFS gated JSON publishes a Git blob ID, not a SHA-256. Match the
@@ -30,12 +31,15 @@ async function verify(core, file, blob, previous) {
 
 async function download(file, report, signal) {
   if (file.gated || !file.commercial) throw Error('This file requires local import.')
-  const response = await fetch(file.url, { credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer', signal })
-  if (!response.ok) throw Error(`${file.path}: HTTP ${response.status}`)
+  const stalled = 'Voice download stalled. Check your connection and try again.'
+  const response = await within(fetch(file.url, {
+    credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer', signal
+  }), signal, 30000, stalled)
+  if (!response.ok) throw Error(`Voice download failed (HTTP ${response.status}). Try again later.`)
   const reader = response.body.getReader(), bytes = new Uint8Array(file.size)
   let size = 0
   while (true) {
-    const { done, value } = await reader.read()
+    const { done, value } = await within(reader.read(), signal, 30000, stalled)
     if (done) break
     if (size + value.length > file.size) {
       await reader.cancel()
@@ -50,7 +54,8 @@ async function download(file, report, signal) {
 
 async function load(session, device, signal) {
   const { runtime, lang, conditions, blobs, voices } = session
-  const { PhononTTS } = await import('/vendor/phonon/index.js')
+  const { PhononTTS } = await within(import('/vendor/phonon/index.js'), signal, 30000,
+    'The speech engine took too long to load. Check your connection and reload the reader.')
   signal.throwIfAborted()
   const urls = []
   const url = blob => {
@@ -62,8 +67,18 @@ async function load(session, device, signal) {
     const model = { config: url(blobs.config), tokenizer: url(blobs.tokenizer),
       weights: { [runtime.quant]: url(blobs.weights) },
       voices: Object.fromEntries(Array.from(voices, ([name, blob]) => [name, url(blob)])) }
-    const start = device => PhononTTS.load({ lang, conditions, model, device, cache: false,
-      threads: runtime.threads, quant: runtime.quant, voices: [...voices.keys()] })
+    const start = async device => {
+      const loading = PhononTTS.load({ lang, conditions, model, device, cache: false,
+        threads: runtime.threads, quant: runtime.quant, voices: [...voices.keys()] })
+      try {
+        return await within(loading, signal, device === 'auto' ? 15000 : 30000,
+          'The voice took too long to start. Tap Play to try again.')
+      } catch (error) {
+        // Phonon has no abortable load. A late worker must never replace a newer one.
+        loading.then(engine => engine.dispose(), () => {})
+        throw error
+      }
+    }
     // Auto handles missing/software adapters and GPU initialization failures.
     // A worker can also fail later, while preloading its first voice.
     let engine
@@ -73,13 +88,20 @@ async function load(session, device, signal) {
       if (device !== 'auto') throw error
       engine = await start('cpu')
     }
-    if (signal.aborted || engine.sampleRate !== runtime.rate) {
+    if (signal.aborted || engine.sampleRate !== runtime.rate || device === 'cpu' && engine.device === 'webgpu') {
       engine.dispose()
       signal.throwIfAborted()
-      throw Error('Unexpected speech sample rate.')
+      throw Error('The speech engine could not start with the requested audio settings.')
     }
     return engine
   } finally { urls.forEach(value => URL.revokeObjectURL(value)) }
+}
+
+function runtimeFor({ model, quant, lang, voice }) {
+  const shared = !model.gated && model.license === 'apache-2.0' && !model.conditions
+  const device = speechDevice(model, quant)
+  const key = [model.repo, model.revision, quant, lang, shared ? '' : voice, device].join(':')
+  return { shared, device, key }
 }
 
 // Recover only from already verified bytes. Never replay audio that reached a consumer.
@@ -99,9 +121,12 @@ async function fallback(session, failed, signal) {
 export class Narrator {
   constructor(core) { this.core = core }
   async cacheStatus(selection) {
-    const saved = await keys('assets')
+    let available = true
+    const saved = await keys('assets').catch(() => { available = false; return [] })
     const list = assets(this.core.registry, selection)
-    return { list, saved, missing: list.filter(f => !saved.includes(f.key)) }
+    const inMemory = this.session?.temporary && this.session.key === runtimeFor(selection).key &&
+      this.session.voices.has(selection.voice)
+    return { list, saved, available, inMemory, missing: list.filter(f => !saved.includes(f.key)) }
   }
   dispose() {
     this.pending?.abort()
@@ -118,6 +143,7 @@ export class Narrator {
       get sampleRate() { return session.engine.sampleRate },
       get device() { return session.engine.device },
       get threads() { return session.engine.threads },
+      get temporary() { return session.temporary },
       async *stream(text, { signal } = {}) {
         if (session !== narrator.session) throw new DOMException('Voice disposed', 'AbortError')
         signal = signal ? AbortSignal.any([signal, narrator.pending.signal]) : narrator.pending.signal
@@ -126,53 +152,55 @@ export class Narrator {
         const { engine } = session
         let emitted = false
         try {
-          for await (const pcm of engine.stream(text, options)) {
+          for await (const pcm of checkedSpeech(engine, text, options)) {
             signal.throwIfAborted()
-            if (!pcm.length) continue
-            if (!emitted && !pcm.every(Number.isFinite)) throw Error('Invalid audio samples.')
             emitted = true
             yield pcm
           }
           signal.throwIfAborted()
-          if (!emitted) throw Error('No speech produced for this passage.')
         } catch (error) {
           signal.throwIfAborted()
-          if (emitted || engine.device !== 'webgpu' || error.name === 'AbortError') throw error
+          if (emitted || engine.device !== 'webgpu' || error.name === 'AbortError') {
+            if (error.name === 'TimeoutError' || !emitted && engine.device === 'cpu') narrator.dispose()
+            throw error
+          }
           await fallback(session, engine, signal)
           signal.throwIfAborted()
-          yield* session.engine.stream(text, options)
-          signal.throwIfAborted()
+          yield* this.stream(text, { signal })
         }
       }
     })
   }
-  async prepare(selection, report, signal) {
+  async prepare(selection, report, signal, requireStorage = false) {
     signal.throwIfAborted()
     const { model, quant, lang, voice, offline, consent, local } = selection
     const supported = model.speakers[lang]?.voices.includes(voice) && !!model.weights[quant]
     const route = ({ gated, commercial }, cached) => this.core.source({ gated, commercial, consent, cached, offline, supported })
     const files = assets(this.core.registry, selection)
     if (!route(files[0], true)) throw Error('Confirm noncommercial use and choose a supported language and voice.')
-    const shared = !model.gated && files[0].commercial && !model.conditions
-    const key = [model.repo, model.revision, quant, lang, shared ? '' : voice].join(':')
-    if (this.session?.key !== key) this.dispose()
+    const { shared, device, key } = runtimeFor(selection)
+    if (this.session?.key !== key || requireStorage && this.session.temporary) this.dispose()
     else this.pending.abort()
     const pending = this.pending = new AbortController()
     signal = AbortSignal.any([signal, pending.signal])
     const warm = this.session
     if (warm && (!shared || warm.voices.has(voice))) return this.#bind(warm, voice)
+    let temporary = warm?.temporary || false
     const blobs = {}
     const { missing } = await this.cacheStatus(selection)
-    const total = missing.reduce((n, f) => n + f.size, 0)
+    let total = missing.reduce((n, f) => n + f.size, 0)
     const received = new Map()
     let lastPercent = -1
     const prepareFile = async file => {
       if (warm && file.role !== 'voice') return
       signal.throwIfAborted()
-      const saved = await get('assets', file.key)
+      const saved = await get('assets', file.key).catch(error => {
+        if (requireStorage || offline || !shared) throw error
+        temporary = true
+      })
       signal.throwIfAborted()
       const upload = local?.find(f => f.name === file.path)
-      const source = route(file, !!saved && !upload)
+      let source = route(file, !!saved && !upload)
       if (!source) throw Error(`Offline lock: ${file.path} is not saved.`)
       if (source === 2 && !upload) throw Error(`Choose your local ${file.path} from the pinned checkpoint.`)
       const progress = bytes => {
@@ -180,19 +208,40 @@ export class Narrator {
         received.set(file.key, bytes)
         const done = [...received.values()].reduce((n, size) => n + size, 0)
         const percent = Math.min(100, Math.floor(100 * done / (total || file.size)))
-        if (percent !== lastPercent) report(`Downloading voice · ${percent}%`)
+        const size = total >= 1e6 ? `${(total / 1e6).toFixed(1)} MB` : `${Math.ceil(total / 1000)} KB`
+        if (percent !== lastPercent) report(`Downloading voice · ${percent}% of ${size}`, percent)
         lastPercent = percent
       }
-      const blob = source === 1 ? saved.blob : source === 2 ? upload : await download(file, progress, signal)
-      signal.throwIfAborted()
-      report('Checking voice…')
-      const entry = await verify(this.core, file, blob, saved?.hash)
+      let entry
+      if (source === 1) {
+        if (file.role === 'weights') report('Checking voice…')
+        try { entry = await verify(this.core, file, saved.blob, saved.hash) }
+        catch (error) {
+          // Repair a corrupt public cache entry only when the source policy
+          // permits a fresh download. Never substitute a gated or offline file.
+          if (error.name !== 'DataError' || !shared || route(file, false) !== 3) throw error
+          signal.throwIfAborted()
+          source = 3
+          total += file.size
+        }
+      }
       signal.throwIfAborted()
       if (source !== 1) {
-        await put('assets', file.key, entry)
+        const blob = source === 2 ? upload : await download(file, progress, signal)
+        signal.throwIfAborted()
+        if (!total || file.role === 'weights') report('Checking voice…')
+        entry = await verify(this.core, file, blob)
+        signal.throwIfAborted()
+        // Playback can use verified public bytes in memory even if quota is
+        // exhausted. An explicit Save must still report any storage failure.
+        try { await put('assets', file.key, entry) }
+        catch (error) {
+          if (requireStorage || !shared) throw error
+          temporary = true
+        }
         if (missing.some(item => item.key === file.key)) received.set(file.key, file.size)
       }
-      blobs[file.role] = blob
+      blobs[file.role] = entry.blob
     }
     // Validate all restricted inputs before ever requesting a public voice.
     if (shared) {
@@ -203,16 +252,18 @@ export class Narrator {
     report('Starting voice…')
     if (warm) {
       const { engine } = warm
-      try { await engine.addVoice(voice, blobs.voice) }
+      const add = engine => within(engine.addVoice(voice, blobs.voice), signal, 15000, 'Voice setup stalled. Try again.')
+      try { await add(engine) }
       catch (error) {
         signal.throwIfAborted()
         if (engine.device !== 'webgpu' || error.name === 'AbortError') throw error
         await fallback(warm, engine, signal)
         signal.throwIfAborted()
-        await warm.engine.addVoice(voice, blobs.voice)
+        await add(warm.engine)
       }
       signal.throwIfAborted()
       warm.voices.set(voice, blobs.voice)
+      warm.temporary = temporary
       return this.#bind(warm, voice)
     }
     let conditions
@@ -221,10 +272,8 @@ export class Narrator {
       conditions = Object.fromEntries(Object.entries(model.conditions).map(([field, table]) =>
         [field, config.includes(`"${table[voice]}"`) ? table[voice] : voice]))
     }
-    // The runtime's q8 slot also carries Q4K GGUF. Only actual public Q8 is GPU-tested.
-    const device = shared && quant === 'q8' ? model.runtime.device : 'cpu'
     const voices = new Map(blobs.voice ? [[voice, blobs.voice]] : [])
-    const session = { key, runtime: model.runtime, lang: model.speakers[lang].lang, conditions, blobs, voices }
+    const session = { key, runtime: model.runtime, lang: model.speakers[lang].lang, conditions, blobs, voices, temporary }
     session.engine = await load(session, device, signal)
     if (signal.aborted) {
       session.engine.dispose()

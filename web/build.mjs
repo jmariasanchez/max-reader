@@ -30,7 +30,9 @@ for (const [font, style, output] of [['source-serif-4','standard','serif'],['int
 }
 for (const pkg of ['lucide-static','pdfjs-dist','fflate']) copy(`node_modules/${pkg}/LICENSE`, `licenses/${pkg}.txt`)
 vendor('fflate/esm/browser.js','fflate.js')
-for (const part of ['pdf','pdf.worker']) vendor(`pdfjs-dist/build/${part}.min.mjs`, `pdf/${part}.mjs`)
+// Both sides of PDF.js use Map.getOrInsertComputed, absent in iOS 18 WebKit.
+for (const part of ['pdf','pdf.worker']) vendor(`pdfjs-dist/legacy/build/${part}.min.mjs`, `pdf/${part}.mjs`)
+copy('core-js-LICENSE.txt', 'licenses/core-js.txt')
 for (const dir of ['cmaps','wasm','iccs','standard_fonts']) vendor(`pdfjs-dist/${dir}`,`pdf/${dir}`)
 for (const file of ls('node_modules/phonon-tts')) {
   if (file.endsWith('.js') || file === 'gpu' || file.includes('LICENSE')) vendor(`phonon-tts/${file}`,`phonon/${file}`)

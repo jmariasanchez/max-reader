@@ -1,6 +1,8 @@
 # Verification for 0.2.1
 
-The [web checks](../web/README.md#mobile-regression-checks) cover the two changes in this patch. Chrome, WebKit and Firefox kept the reader controls hidden during a delayed IndexedDB write. After both a failed download and a cancelled restore, reloading opened the original EPUB at its bookmarked passage. Each browser also started its local voice, paused, resumed, sought and stopped with the network disabled and no downloaded speech model. These checks observed browser speech events. They cannot confirm speaker or Bluetooth output.
+The [web checks](../web/README.md#mobile-regression-checks) cover startup, storage and playback. Chrome, WebKit and Firefox kept the reader controls hidden during a delayed IndexedDB write. After both a failed download and a cancelled restore, reloading opened the original EPUB at its bookmarked passage. A second tab blocked a save. Both manual and timed recovery preserved the original book selection and left no partially saved file.
+
+With voice storage blocked, the reader offered a retry without requesting any remote voice files. Each browser also started its local voice, paused, resumed, sought and stopped with the network disabled and no downloaded speech model. These checks observed browser speech events. They cannot confirm speaker or Bluetooth output.
 
 The native source and dependencies match 0.2.0. The app version number changed. The two Mac UI failures below remain unresolved.
 

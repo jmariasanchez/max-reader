@@ -1,3 +1,5 @@
+export class StorageBusyError extends Error {}
+
 let connection
 function database() {
   return connection ??= new Promise((resolve, reject) => {
@@ -5,23 +7,30 @@ function database() {
     let expired = false
     const timer = setTimeout(() => {
       expired = true
-      reject(Error('Browser storage did not respond.'))
+      connection = null
+      reject(new StorageBusyError('Browser storage is busy. Try again in a moment.'))
     }, 6000)
     request.onupgradeneeded = () => {
       for (const name of ['books', 'files', 'assets', 'settings']) request.result.createObjectStore(name)
     }
-    request.onerror = () => { clearTimeout(timer); reject(request.error) }
+    request.onerror = () => {
+      clearTimeout(timer)
+      if (!expired) connection = null
+      reject(request.error)
+    }
     request.onsuccess = () => {
       clearTimeout(timer)
       const db = request.result
-      if (expired) { db.close(); connection = null; return }
+      if (expired) { db.close(); return }
       db.onclose = db.onversionchange = () => { db.close(); connection = null }
       resolve(db)
     }
   })
 }
-async function run(name, write, fn, stores = name) {
+async function run(name, write, fn, stores = name, signal) {
   const db = await database()
+  if (name === 'assets') signal = AbortSignal.timeout(write ? 10000 : 6000)
+  signal?.throwIfAborted()
   return new Promise((resolve, reject) => {
     const tx = db.transaction(stores, write ? 'readwrite' : 'readonly')
     let req
@@ -29,6 +38,19 @@ async function run(name, write, fn, stores = name) {
     catch (error) { tx.abort(); reject(error); return }
     tx.oncomplete = () => resolve(req.result)
     tx.onabort = () => reject(tx.error || Error('Unable to save on this device.'))
+    if (signal) {
+      // A different tab can block a queued transaction. Cancelling the wait
+      // alone would let a late write replace the next book's launch pointer.
+      const cancel = () => {
+        try { tx.abort() } catch { /* Already committed or aborted. */ }
+        reject(name === 'assets' ? new StorageBusyError('Voice storage is busy. Try again in a moment.')
+          : signal.reason)
+      }
+      const done = () => signal.removeEventListener('abort', cancel)
+      signal.addEventListener('abort', cancel, { once: true })
+      tx.addEventListener('complete', done, { once: true })
+      tx.addEventListener('abort', done, { once: true })
+    }
     // Commit standalone bookmarks and positions before a possible navigation.
     // WebKit can report completion despite a failed File/Blob request if commit()
     // is called early. Let imports and multi-store writes abort normally.
@@ -46,15 +68,16 @@ export async function get(name, key) {
   return value
 }
 // Never leave a library entry or a launch pointer to a file we couldn't save.
-export async function rememberBook(record, file, readBytes) {
+export async function rememberBook(record, file, readBytes, signal) {
   const stores = file ? ['books', 'settings', 'files'] : ['books', 'settings']
   const save = source => run('books', true, (books, tx) => {
     if (source) tx.objectStore('files').put(source, record.id)
     books.put(record, record.id)
     return tx.objectStore('settings').put(record.id, 'last')
-  }, stores)
+  }, stores, signal)
   try { await save(file) }
   catch (error) {
+    signal?.throwIfAborted()
     // Ephemeral WebKit stores may only accept ArrayBuffers. Use the bytes we
     // already read, even when PDF.js now owns them in a worker.
     if (!file || !['UnknownError', 'DataCloneError'].includes(error.name)) throw error

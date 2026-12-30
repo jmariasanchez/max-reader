@@ -1,5 +1,5 @@
 import { loadCore } from './core.js'
-import { get, put, all, digest, rememberBook, clearVoices, draft, timeline } from './store.js'
+import { get, put, all, digest, rememberBook, clearVoices, draft, timeline, StorageBusyError } from './store.js'
 import { Narrator } from './speech.js'
 import { Output, exportWave, narration, playbackSession } from './output.js'
 import { DeviceSpeaker, localVoice } from './device-voice.js'
@@ -77,8 +77,13 @@ const { models, voices } = core.registry
 const assetSizes = new Map([...Object.values(voices), ...models.flatMap(model =>
   [model.config, model.tokenizer, ...Object.values(model.weights)])]
   .map(file => [file.sha256 || file.gitBlob, file.size]))
-const settings = { size: 21, font: 'serif', theme: 'light', rate: 1,
-  ...(await get('settings', 'prefs').catch(e => { message(e.message, true) })) }
+// A queued read can stall even after the database connection has opened.
+function libraryRead(operation, signal = new AbortController().signal) {
+  return within(operation, signal, 6000, 'The library did not respond. Try reopening the reader.')
+}
+const startup = await libraryRead(Promise.all([get('settings', 'prefs'), get('settings', 'last')])).catch(() => null)
+const [prefs, lastBook] = startup || []
+const settings = { size: 21, font: 'serif', theme: 'light', rate: 1, ...prefs }
 let book, meta, entries, starts, index, view, pageImage, skippedPage, seekPreview
 let state = 0, job, mode, offline = false, cachedShell = false, loading, temporary = false
 let scanning = false, savingScans = false
@@ -91,12 +96,31 @@ function setTemporary(value) {
   temporary = value
   $('temporary').hidden = !value
 }
+async function saveOpening(record, { file, readBytes }) {
+  const controller = new AbortController()
+  const button = $('readNow')
+  const slow = setTimeout(() => {
+    message('Saving to your library…')
+    button.hidden = false
+    button.onclick = () => controller.abort()
+  }, 400)
+  try {
+    await within(rememberBook(record, file, readBytes, controller.signal), controller.signal,
+      10000, 'Browser storage did not respond.')
+  } finally {
+    controller.abort()
+    clearTimeout(slow)
+    if (!button.hidden) message()
+    button.hidden = true
+    button.onclick = null
+  }
+}
 function save(opening) {
   meta.updated = Date.now()
   meta.location = `${book.render ? 'Page' : 'Chapter'} ${here().section + 1} of ${starts.length}`
   if (temporary) return
   const record = meta
-  const write = opening ? rememberBook(record, opening.file, opening.readBytes) : put('books', record.id, record)
+  const write = opening ? saveOpening(record, opening) : put('books', record.id, record)
   return write.catch(() => {
     if (meta !== record) return
     setTemporary(true)
@@ -164,7 +188,7 @@ function remapPositions(record, rows, offsets, built) {
   return { ...record, position: remap(record.position), bookmarks: [...new Set(record.bookmarks.map(remap))],
     history: [...new Set(record.history.map(remap))] }
 }
-async function openBook(file, id, { remember = true } = {}) {
+async function openBook(file, id, { remember = true, transient = false } = {}) {
   if (loading || savingScans) return
   stop()
   loading = new AbortController()
@@ -177,8 +201,13 @@ async function openBook(file, id, { remember = true } = {}) {
   const oldNumber = $('sectionNumber').textContent
   $('sectionNumber').textContent = ''
   const imported = file && !id
-  let doc, bytes, transient = false
+  let doc, bytes
   try {
+    if (!file && id && id !== 'sample') {
+      $('cancelOpen').hidden = false
+      message('Opening saved book…')
+      file = await libraryRead(get('files', id), signal)
+    }
     if (file) {
       $('cancelOpen').hidden = false
       message(`Opening ${file.name}…`)
@@ -199,8 +228,7 @@ async function openBook(file, id, { remember = true } = {}) {
       doc = sample
       id = 'sample'
     }
-    const previous = await within(get('books', id), signal, 30000, 'Storage did not respond.')
-      .catch(() => { transient = true })
+    const previous = !transient && await libraryRead(get('books', id), signal).catch(() => { transient = true })
     signal.throwIfAborted()
     let record = previous || { id, title: doc.title, bookmarks: [], history: [], position: 0, scans: {} }
     const built = await layout(doc, record.scans, signal)
@@ -230,11 +258,7 @@ async function openBook(file, id, { remember = true } = {}) {
     view = -1
     const saved = core.position(meta.position, entries.length)
     meta.position = readable(saved, 1) ?? readable(saved, -1) ?? saved
-    if (remember) {
-      if (imported) message('Saving to your library…')
-      await save({ file: imported ? file : null, readBytes: () => bytes.byteLength ? bytes : doc.bytes() })
-      if (imported) message()
-    }
+    if (remember) await save({ file: imported ? file : null, readBytes: () => bytes.byteLength ? bytes : doc.bytes() })
     // Reveal controls only after the last asynchronous step. The first tap
     // must reach the picker or audio API while the browser still allows it.
     $('startup').hidden = true
@@ -489,15 +513,16 @@ function search() {
 on('query', search, 'input')
 on('search', () => { search(); panel('search', 'Search') })
 on('library', async () => {
-  const books = await all('books').catch(() => [])
+  $('books').textContent = 'Opening your library…'
+  panel('library', 'Library')
+  const books = await libraryRead(all('books')).catch(() => [])
   $('books').replaceChildren()
   if (!books.some(item => item.id === 'sample')) {
     row($('books'), sample.title, 'Sample book', () => openBook(), book === sample)
   }
   for (const item of books.sort((a, b) => b.updated - a.updated)) {
-    row($('books'), item.title, item.location, async () => openBook(await get('files', item.id), item.id), meta.id === item.id)
+    row($('books'), item.title, item.location, () => openBook(null, item.id), meta.id === item.id)
   }
-  panel('library', 'Library')
 })
 for (const id of ['open', 'addBook']) on(id, () => $('file').click())
 window.addEventListener('dragover', e => {
@@ -561,7 +586,7 @@ function deviceOption() {
   $('device').disabled = !entries || !here().text && $('next').disabled
   if (voice) $('deviceInfo').textContent = `${voice.name} reads from here using your device. Exports still use the selected reader voice.`
 }
-async function refreshCache() {
+async function refreshCache(storageError) {
   const id = ++refreshId
   const config = selection()
   if (pendingBook) audioControls()
@@ -569,8 +594,18 @@ async function refreshCache() {
   const restricted = !$('gated').hidden
   const denied = restricted && !config.consent
   $('save').disabled = $('preview').disabled = denied
-  const { list, missing, saved, available, inMemory } = await narrator.cacheStatus(config)
+  // Reopening a stalled database here would block the user's next retry.
+  const { list, missing, saved, available, inMemory, busy } = storageError
+    ? { busy: storageError } : await narrator.cacheStatus(config)
   if (id !== refreshId) return
+  if (busy) {
+    voiceHint = inMemory ? 'In this tab' : 'Storage busy'
+    downloadSize = false
+    $('save').disabled = $('clearVoices').disabled = true
+    $('files').replaceChildren()
+    for (const target of ['voiceStorage', 'voiceInfo', 'cacheStatus']) $(target).textContent = busy.message
+    return voiceStatus()
+  }
   const stored = saved.reduce((sum, key) => sum + (assetSizes.get(key) || 0), 0)
   $('voiceStorage').textContent = saved.length ? `${number(stored)} bytes in saved speech assets${saved.some(k => !assetSizes.has(k)) ? ' plus older files' : ''}.` : 'No voice files saved.'
   $('clearVoices').disabled = !saved.length
@@ -1022,7 +1057,7 @@ async function start(kind) {
   if (kind !== 'save' && kind !== 'book' && kind !== 'test') drawer.close()
   const controller = job = new AbortController()
   const { signal } = controller
-  let installed
+  let installed, storageError
   const report = (text, percent) => {
     if (signal.aborted) return
     progress(text, percent)
@@ -1105,6 +1140,7 @@ async function start(kind) {
   } catch (error) {
     if (!signal.aborted) {
       controller.abort()
+      if (error instanceof StorageBusyError) storageError = error
       if (play) output.reset()
       if (play || kind === 'device') playbackError(kind, error)
       else message(kind === 'book' && error.name === 'QuotaExceededError' ?
@@ -1116,7 +1152,7 @@ async function start(kind) {
       if (play || kind === 'device') output.idle()
       job = mode = null
       transition(event.end)
-      await refreshCache()
+      await refreshCache(storageError)
     }
     if (kind === 'book' && signal.aborted && !mode && drawer.open && !$('exportPanel').hidden && !loading) await refreshAudio()
   }
@@ -1340,17 +1376,17 @@ window.addEventListener('keydown', e => {
   e.preventDefault()
   if (!e.repeat || e.key.startsWith('Arrow')) $(id).click()
 })
-let last, restoreFailed = false
-try {
-  last = await get('settings', 'last')
-  if (last && last !== 'sample') await openBook(await get('files', last), last)
-  else await openBook()
-} catch { restoreFailed = true }
+const restoring = lastBook && lastBook !== 'sample'
+let restoreFailed = false
+if (restoring) {
+  try { await openBook(null, lastBook) }
+  catch { restoreFailed = true }
+}
 if (!book) {
   // A cancellation or missing module must not select the sample on the
   // user's behalf. Reload should still open their book at the saved passage.
-  await openBook(null, 'sample', { remember: false })
-  if (last && restoreFailed) {
+  await openBook(null, 'sample', { remember: !restoring, transient: !startup })
+  if (restoreFailed) {
     message('Could not reopen your last book. Reload to try again or choose another book.', true)
     $('retryOpen').hidden = false
   }

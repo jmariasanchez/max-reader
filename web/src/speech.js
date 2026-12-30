@@ -1,4 +1,4 @@
-import { get, put, keys, digest } from './store.js'
+import { get, put, keys, digest, StorageBusyError } from './store.js'
 import { checkedSpeech, speechDevice, within } from './voice-stream.js'
 
 export function assets(registry, { model, quant, voice }) {
@@ -123,12 +123,13 @@ async function fallback(session, failed, signal) {
 export class Narrator {
   constructor(core) { this.core = core }
   async cacheStatus(selection) {
-    let available = true
-    const saved = await keys('assets').catch(() => { available = false; return [] })
+    let storageError
+    const saved = await keys('assets').catch(error => { storageError = error; return [] })
     const list = assets(this.core.registry, selection)
     const inMemory = this.session?.temporary && this.session.key === runtimeFor(selection).key &&
       this.session.voices.has(selection.voice)
-    return { list, saved, available, inMemory, missing: list.filter(f => !saved.includes(f.key)) }
+    return { list, saved, available: !storageError, inMemory, missing: list.filter(f => !saved.includes(f.key)),
+      busy: storageError instanceof StorageBusyError ? storageError : null }
   }
   dispose() {
     this.pending?.abort()
@@ -205,7 +206,9 @@ export class Narrator {
     }
     let temporary = warm?.temporary || false
     const blobs = {}
-    const { missing } = await this.cacheStatus(selection)
+    const { missing, busy } = await this.cacheStatus(selection)
+    // A blocked lookup cannot tell us whether a large voice is missing.
+    if (busy) throw busy
     let total = missing.reduce((n, f) => n + f.size, 0)
     const received = new Map()
     let lastPercent = -1
@@ -213,7 +216,7 @@ export class Narrator {
       if (warm && !requireStorage && file.role !== 'voice') return
       signal.throwIfAborted()
       const saved = await get('assets', file.key).catch(error => {
-        if (requireStorage || offline || !shared) throw error
+        if (requireStorage || offline || !shared || error instanceof StorageBusyError) throw error
         temporary = true
       })
       signal.throwIfAborted()

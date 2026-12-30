@@ -6,6 +6,10 @@ Start with *The Night Ferry*, choose **Open book** (Ctrl/Cmd O), drop a local EP
 
 If the reader stalls while opening your library, choose **Reload reader**. If your last book cannot reopen, the sample is available while you retry. Cancelling the restore also leaves the last book selected for the next launch.
 
+If another tab blocks a library save, choose **Read without saving** to start immediately. The reader also switches to this mode after ten seconds of waiting. Keep your original file. Your new reading position and bookmarks will only last in that tab.
+
+If Play reports that storage is busy, let any other save finish and choose **Try again**. The reader waits to check your saved voices before starting a download. You can also choose **Use device voice** when a local voice is available.
+
 Page turns and narration skip sections without text. If a PDF only has scans, turn through it and choose **Scan page** where you want to read. An exact jump can also land on a page without text. The reader only shows the original image if you ask for **View original** in **Aa → Scanned pages**. It reads visible PDF text and choice fields when available, excluding password fields.
 
 Space plays or pauses. Left and right move by passage, Shift + left or right turns a page or chapter, B bookmarks, Ctrl/Cmd F searches, and Escape closes a panel or stops narration. On a phone, the small arrows beside the slider move by passage. The arrows beside Play turn pages or chapters. Release the slider to start at the new position.

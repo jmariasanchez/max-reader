@@ -1,21 +1,34 @@
 // Hold the first load before any application handlers can accept a tap.
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { strToU8, zipSync } from 'fflate'
 import { chromium, firefox, webkit } from 'playwright'
 
 const name = process.argv[2] || 'chrome'
 const engine = { chrome: chromium, webkit, firefox }[name]
+// Chrome requests AudioWorklet modules outside Playwright's page routing.
+const player = await readFile('dist/player.js')
+const server = createServer(({ url }, res) => {
+  if (url === '/player.js') res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(player)
+  else res.writeHead(404).end()
+})
 const browser = await engine.launch(engine === chromium ? { channel: 'chrome' } : {})
 try {
-  const origin = 'http://127.0.0.1'
-  const page = await browser.newPage({ hasTouch: true, isMobile: engine !== firefox,
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const origin = 'http://127.0.0.1:' + server.address().port
+  const context = await browser.newContext({ hasTouch: true, isMobile: engine !== firefox,
     viewport: { width: 320, height: 568 }, serviceWorkers: 'block' })
+  const page = await context.newPage()
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   let failure = '/core.wasm', slow = Promise.withResolvers()
   await page.route('**/*', async route => {
     const url = new URL(route.request().url())
-    if (url.origin !== origin) return route.abort()
+    if (url.origin !== origin) {
+      errors.push(url.origin)
+      return route.abort()
+    }
     if (url.protocol === 'blob:') return route.continue()
     if (url.pathname === failure) {
       await slow.promise
@@ -103,6 +116,93 @@ try {
   await saved.waitFor()
   assert.match(await page.locator('article .active').textContent(), /gull/)
   assert.equal(await page.locator('#bookmark').getAttribute('aria-pressed'), 'true')
+
+  // A read transaction in a second tab can block the entire library write.
+  // Check manual and timed recovery, then let the blocked requests run. A
+  // late commit would change the next launch or leave a partial book behind.
+  const other = await context.newPage()
+  await other.route(origin + '/hold', route => route.fulfill({ contentType: 'text/html', body: '<title>Other tab</title>' }))
+  await other.goto(origin + '/hold')
+  const hold = (mode = 'readonly', store = 'settings') => other.evaluate(({ mode, store }) => new Promise((resolve, reject) => {
+    const request = indexedDB.open('max-reader')
+    request.onerror = () => reject(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction(store, mode)
+      const data = tx.objectStore(store)
+      window.release = () => { window.release = null }
+      const wait = () => { if (window.release) data.get('last').onsuccess = wait }
+      tx.oncomplete = () => request.result.close()
+      wait()
+      resolve()
+    }
+  }), { mode, store })
+  await page.bringToFront()
+  await hold()
+  await page.locator('#library').tap()
+  await page.locator('#books button').filter({ hasText: 'The Night Ferry' }).tap()
+  await page.locator('#readNow').tap({ timeout: 3000 })
+  await page.locator('#title').filter({ hasText: 'The Night Ferry' }).waitFor({ timeout: 2000 })
+  assert(await page.locator('#temporary').isVisible())
+  await other.evaluate(() => window.release())
+  assert.equal(await last(), id)
+
+  await hold()
+  const copy = Buffer.from(epub)
+  // Same valid book with a distinct ID via a ZIP comment.
+  copy.writeUInt16LE(1, copy.length - 2)
+  await page.locator('#file').setInputFiles({ name: 'copy.epub', mimeType: 'application/epub+zip',
+    buffer: Buffer.concat([copy, Buffer.from('2')]) })
+  await page.locator('#readNow').waitFor({ timeout: 3000 })
+  await saved.waitFor({ timeout: 15000 })
+  assert(await page.locator('#temporary').isVisible())
+  assert(await page.locator('#play').isEnabled())
+  await other.evaluate(() => window.release())
+  assert.equal(await last(), id)
+  assert.deepEqual(await page.evaluate(async () => (await import('/store.js')).keys('files')), [id])
+
+  // A blocked settings read on cold launch must also leave a usable reader.
+  await hold('readwrite')
+  await page.reload()
+  await page.locator('#title').filter({ hasText: 'The Night Ferry' }).waitFor({ timeout: 10000 })
+  assert(await page.locator('#temporary').isVisible())
+  assert(await page.locator('#open').isVisible())
+  await other.evaluate(() => window.release())
+  assert.equal(await last(), id)
+  await page.reload()
+  await saved.waitFor()
+  assert.equal(await page.locator('#bookmark').getAttribute('aria-pressed'), 'true')
+  // A blocked voice lookup must not start a new model download or leave
+  // the listener waiting indefinitely for playback.
+  await hold('readwrite', 'assets')
+  await page.locator('#play').tap()
+  await page.locator('#notice').filter({ hasText: 'Voice storage is busy' }).waitFor({ timeout: 10000 })
+  assert.equal(await page.locator('#player').getAttribute('data-state'), 'stopped')
+  assert(await page.locator('#retry').isVisible())
+  await other.evaluate(() => window.release())
+
+  // A timeout before the database even opens must not be mistaken for an
+  // empty voice cache. Retry the connection in this tab after the stall.
+  await page.addInitScript(() => {
+    const open = IDBFactory.prototype.open
+    IDBFactory.prototype.open = function (name) {
+      if (name === 'max-reader' && !window.allowStorage) return new EventTarget()
+      return open.apply(this, arguments)
+    }
+  })
+  await page.reload()
+  await page.locator('#temporary').waitFor({ timeout: 10000 })
+  await page.locator('#play').tap()
+  await page.locator('#notice').filter({ hasText: 'Browser storage is busy' }).waitFor({ timeout: 10000 })
+  assert(await page.locator('#retry').isVisible())
+  await page.evaluate(() => { window.allowStorage = true })
+  assert.equal(await last(), id)
+  await page.locator('#library').tap()
+  await page.locator('#books button').filter({ hasText: 'Homeward' }).tap()
+  await saved.waitFor()
+  assert.equal(await page.locator('#bookmark').getAttribute('aria-pressed'), 'true')
   assert.deepEqual(errors, [])
-  console.log(name, 'slow startup, failed downloads, first taps, cancelled restore and saved place OK')
-} finally { await browser.close() }
+  console.log(name, 'slow startup, failed downloads, first taps, cancelled restore, busy storage and saved place OK')
+} finally {
+  server.close()
+  await browser.close()
+}

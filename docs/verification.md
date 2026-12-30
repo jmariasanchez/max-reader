@@ -1,4 +1,15 @@
-# Mac verification, December 22, 2026
+# Mac verification for 0.2.0
+
+December 30, 2026 on Apple silicon, macOS 27.3.1, Xcode 27.2, Rust 1.99.1. These results are local. The [web record](../web/README.md#mobile-regression-checks) covers mobile playback.
+
+- The model-free CI command reported 58 passes with 13 model or hardware cases ignored by default. The full release run with `--no-fail-fast -- --include-ignored` reported **80 passes, 2 failures, 0 ignored**. All eight Hegel properties ran 20,000 cases each with seed 20261222.
+- `verify_voices_and_export_while_navigating` and `scan_search_requires_opt_in_and_returns_to_source` look for `prepare` and `prepare-scans` under Choose voice. Those actions moved to Developer mode. The failures occur before model processing. The navigation test for direct export also checks that scan preparation stays out of Choose voice.
+- Independent Rune scripts exercised the packaged app's current controls. Both voices and the scan models verified offline. A chapter export finished while reading the next chapter and produced 35.2 seconds of non-silent 24 kHz mono WAV. Cancelling a separate export left no output. A generated 2,000-page PDF gave zero matches for “library” before enabling scan search and two matches after enabling it. Opening the second match reached page 3 and returning restored page 1.
+- Formatting, Clippy with warnings denied, Objective-C syntax, shell syntax, the locked release build, packaging, signature and distribution preflight completed. A PATH compiler wrapper initially prevented path remapping. Selecting Apple Clang by default cleared the binary path check. The five Mac gallery renders matched the tracked images byte for byte.
+- Fresh, cached and explicitly supplied TLC runs found 1,141 distinct transport states and 240 publication states, with no errors. An incorrect JAR was rejected. A comparison run with upstream revision `52a6ba2` gave identical counts and depths.
+- `scripts/listening-kit.py` generated the matching EPUB and the two 24 kHz mono AAC samples offline. The hardware output test mutes its own stream. Physical speakers, Bluetooth routing, VoiceOver and notarization still need separate acceptance.
+
+## Mac verification, December 22, 2026
 
 Apple M4, local ad hoc release build. See the [build and test commands](../README.md#verification). No personal books or library records were used as fixtures.
 

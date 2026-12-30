@@ -71,8 +71,8 @@ Measured on localhost in Chrome 159.0.8154.113. The baseline is `d5ceb48`. The 0
 
 | Workload | Before | After |
 | --- | ---: | ---: |
-| CSS-only offline update, including `sw.js` | 240 requests, 11,443,147 bytes | 3 requests, 66,868 bytes |
-| Cold install, including `sw.js` | 240 requests, 11,443,171 bytes | 242 requests, 11,597,765 bytes |
+| CSS-only offline update, including `sw.js` | 240 requests, 11,443,147 bytes | 3 requests, 66,919 bytes |
+| Cold install, including `sw.js` | 240 requests, 11,443,171 bytes | 242 requests, 11,598,821 bytes |
 | New 33,555,266-byte EPUB, bytes read by `File.arrayBuffer()` | 67,110,532 | 33,555,266 |
 | Fresh Q8 + Reuben, bytes re-read by `Blob.arrayBuffer()` for verification | 65,051,089 | 0 |
 

@@ -1,8 +1,17 @@
-# Max Reader 0.1 release decision
+# Max Reader 0.2.0 release decision
 
-December 22, 2026. **0.1.0 is a source release. No prebuilt Mac app is distributed.** The bundle in `target/release` is for local testing. A local ad hoc signature does not establish publisher identity. See the [verification record](verification.md) for what was actually exercised.
+December 30, 2026. **Web reader and source distribution for Apple silicon.** Use the [web reader](https://max-reader-blood.vercel.app) on phones and desktop browsers. The Mac bundle in `target/release` is for local testing. An ad hoc signature does not establish publisher identity. The signing, notarization and hardware acceptance steps below remain open.
 
-## Prepared locally
+## Changes reviewed for 0.2.0
+
+- [#1](https://github.com/jmariasanchez/max-reader/pull/1) separates formatting, tests, model checking and dependency auditing. Its original replacement TLC download also expired. The integrated script verifies a JAR from a specific upstream commit on every run. Closed [#2](https://github.com/jmariasanchez/max-reader/pull/2) had the same head.
+- [#3](https://github.com/jmariasanchez/max-reader/pull/3) builds two PDF generators once for tests. Each test generates its own documents. The ordinary Blood suite exhausts all 64 asset routes and the Hegel case counts are unchanged.
+- [#4](https://github.com/jmariasanchez/max-reader/pull/4) reuses hash-verified offline assets. The integrated reader keeps cancellable, single-read imports, checks downloaded bytes before creating a Blob, and rechecks persistent storage on Save. The [web measurements](../web/README.md#update-and-import-costs) include update traffic and missing or corrupt cache entries.
+- The Rust lockfile updates `zbus`, `zbus_macros`, `zvariant` and `zvariant_utils`. The final audits reported zero vulnerabilities. Four unmaintained-crate warnings and two Blood copy-size advisories remain.
+
+**Known test failures.** Two model-backed Mac UI tests still target the previous control layout. See [the 0.2.0 verification record](verification.md#mac-verification-for-020) for the failures and independent checks of the current controls. The release contains source, sample narration and an EPUB. No Mac executable, personal library, or voice weights are included.
+
+## Earlier local preparation, December 22, 2026
 
 - [x] **Dependency audit.** Upgraded `zip` from 8.6.0 to 9.10.0 with only the zlib-rs DEFLATE feature and handled fallible entry names. `cargo audit` dropped from eight advisories to zero known vulnerabilities. No advisories suppressed. The four unmaintained warnings remain: `paste` is a transitive compile-time procedural macro in the speech dependency graph. `zbus_names`, `zvariant` and `zvariant_derive` are not in the Apple silicon build. Recheck before tagging.
 - [x] **Licensing.** Retained [MIT](../LICENSE) for the app and original art. Personal use describes the product, not a ban on commercial code reuse. Both [default voices and OCR](../README.md#models-and-privacy) are separate downloads. The optional noncommercial checkpoint stays user-supplied. The [notice generator](licenses/README.md) includes embedded fonts, locked package texts, attributions and exact MPL source locations. Review it with each dependency change.

@@ -37,9 +37,8 @@ test "segmentation preserves UTF-8 and makes bounded progress" (seed: u64) {
     assert last == s.len()
 }
 
-test "asset sources fail closed" (seed: u64) {
-    for i in 0..64 {
-        let x = seed ^ i
+test "asset sources fail closed" {
+    for x in 0..64 {
         let gate = x & 1 != 0
         let open = x & 2 != 0
         let opt = x & 4 != 0

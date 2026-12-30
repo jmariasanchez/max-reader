@@ -113,7 +113,8 @@ fn search_results_can_be_revisited_without_rescanning() {
 #[hegel::test]
 fn section_time_decreases_with_progress_and_speed(tc: hegel::TestCase) {
     use hegel::generators as gs;
-    let page = Page::sample();
+    static SAMPLE: std::sync::LazyLock<Page> = std::sync::LazyLock::new(Page::sample);
+    let page = &*SAMPLE;
     let i = tc.draw(gs::integers::<usize>().max_value(page.phrases.len() - 1));
     let speed = tc.draw(gs::integers::<u16>().min_value(50).max_value(250));
     let expected = page.phrases[i..]
@@ -507,28 +508,9 @@ fn search_finds_unicode_across_speech_boundaries(tc: hegel::TestCase) {
 #[test]
 #[ignore = "uses real OCR models and a mixed 2,000-page PDF"]
 fn scan_search_requires_opt_in_and_returns_to_source() -> anyhow::Result<()> {
-    use std::process::Command;
     let dir = tempfile::tempdir()?;
-    let helper = dir.path().join("fixture");
     let pdf = dir.path().join("mixed.pdf");
-    assert!(
-        Command::new("clang")
-            .args([
-                "-fobjc-arc",
-                "tests/pdf_fixture.m",
-                "-framework",
-                "CoreGraphics",
-                "-framework",
-                "Foundation",
-                "-framework",
-                "CoreText",
-                "-o"
-            ])
-            .arg(&helper)
-            .status()?
-            .success()
-    );
-    assert!(Command::new(helper).arg(&pdf).status()?.success());
+    pdf_fixtures::mixed(&pdf)?;
     let mut rt = ui((1050., 750.));
     rt.click("choose-voice");
     rt.click("prepare-scans");

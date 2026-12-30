@@ -45,3 +45,4 @@ naga = { git = "https://github.com/anomalyco/rune.git", rev = "21b8b993dd96148fc
 
 [dev-dependencies]
 hegeltest = "=0.54.8"
+pdf-fixtures = { path = "tests/fixtures" }

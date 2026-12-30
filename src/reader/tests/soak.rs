@@ -29,28 +29,10 @@ fn library_switches() -> anyhow::Result<()> {
     anyhow::ensure!(limit > 0, "expected a positive iteration count");
     let dir = tempfile::tempdir()?;
     let root = dir.path().canonicalize()?;
-    let helper = root.join("fixture");
     let pdf = root.join("mixed.pdf");
     let epub = root.join("long.epub");
     let store = root.join("library.json");
-    assert!(
-        Command::new("clang")
-            .args([
-                "-fobjc-arc",
-                "tests/pdf_fixture.m",
-                "-framework",
-                "CoreGraphics",
-                "-framework",
-                "Foundation",
-                "-framework",
-                "CoreText",
-                "-o"
-            ])
-            .arg(&helper)
-            .status()?
-            .success()
-    );
-    assert!(Command::new(helper).arg(&pdf).status()?.success());
+    pdf_fixtures::mixed(&pdf)?;
     make_book(&epub, 10_000)?;
     let mut rt = ui((1050., 750.));
     rt.state.store = Some(store.clone());
